@@ -77,10 +77,10 @@ All Google data commands use gog's read-only, noninteractive mode. The module do
 ## Verification
 
 ```sh
-make -C shared/google-workspace check test
+make -C shared/google-workspace lint test
 make -C shared google-workspace-diagnose GOOGLE_ACCOUNT=you@example.com
 ```
 
-Automated tests use deterministic client fixtures and temporary output directories. They exercise the shared interface, parsing, limits, failure propagation and file handling without contacting Google or using real credentials. `make check-all test-all` includes this module.
+Automated tests use deterministic client fixtures and temporary output directories. They exercise the shared interface, parsing, limits, failure propagation and file handling without contacting Google or using real credentials. The root test target includes this module.
 
 After installation or a gog upgrade, manually run the Make targets above against accessible sample Docs, Sheets, Slides, a Drive file and a Chat space. Confirm chronological Chat output, bounded text, saved-file contents and explicit failures for inaccessible inputs. Keep frame-specific research and JIRA workflows in their owning frames.

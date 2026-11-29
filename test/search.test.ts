@@ -13,7 +13,7 @@ test('shared search uses the calling frame, preserves literal prompt inputs and 
   copyFileSync(new URL('../../.env.schema',import.meta.url),join(root,'.env.schema'));
   for(const frame of [caller,other]) {
     mkdirSync(frame,{recursive:true});
-    copyFileSync(new URL('../../frame-types/plain/.env.schema',import.meta.url),join(frame,'.env.schema'));
+    copyFileSync(new URL('../../shared/frame/.env.schema',import.meta.url),join(frame,'.env.schema'));
   }
   const agent=join(root,'.pi','agent');
   mkdirSync(agent,{recursive:true});

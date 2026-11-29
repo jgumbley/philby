@@ -6,7 +6,7 @@ Philby runs persistent Pi agents in tmux. Each frame gives an agent its own conv
 
 On macOS or Linux you need Node.js 22.19 or later, npm, GNU Make, Bash, and tmux.
 
-1. From the checkout, run `make full-pi` and use `/login` to connect your provider. This checkout keeps its Pi configuration in `.pi/agent/`.
+1. From the checkout, run `make -C shared full-pi` and use `/login` to connect your provider. This checkout keeps its Pi configuration in `.pi/agent/`.
 2. Set `DEFAULT_MODEL` in the checkout’s `.env` to a model available from that provider. The [example environment file](.env.example) shows the format.
 3. Run `make` to open the frame chooser. Create a frame or select a saved one. A saved frame uses its own model.
 
@@ -22,6 +22,6 @@ Frames build their own tools in their Makefile and can use the shared targets. T
 
 Each frame’s directory under `frames/` holds its working files and private `.state/`, including the saved conversation. Close the frame before copying its directory for backup. Keep credentials and frame state out of source control.
 
-If an older saved frame is missing `frame.env`, use the `frame-config-migrate` target while it is closed to recover its model settings. [Project Makefile](Makefile)
+If an older saved frame is missing `frame.env`, use the shared `frame-config-migrate` target while it is closed to recover its model settings. [Shared Makefile](shared/Makefile)
 
 [AGPL-3.0-only](LICENSE)

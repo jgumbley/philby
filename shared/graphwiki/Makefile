@@ -16,13 +16,13 @@ export PROMPT PROMPT_FILE
 override export GRAPH_ROOT := $(value GRAPH_ROOT)
 override export CHANGE := $(value CHANGE)
 
-.PHONY: help wiki-context wiki-publish wiki-index wiki-lint wiki-journal run build compile invoke release test check fmt fmt-check clippy doc lint clean ci coverage complexity
+.PHONY: help wiki-context wiki-publish wiki-index wiki-lint wiki-journal run build compile invoke release test fmt fmt-lint clippy doc lint clean ci coverage complexity
 
 help:
 	@echo 'wiki-context GRAPH_ROOT=path — search with PROMPT_FILE, prompt, or stdin'
 	@echo 'wiki-publish GRAPH_ROOT=path CHANGE=id; wiki-index; wiki-lint — graph operations'
 	@echo 'wiki-browse GRAPH_ROOT=path — read-only terminal browser with clickable links'
-	@echo 'check — compile checks; test — formatting, Clippy and tests; ci — test and build'
+	@echo 'lint — formatting and Clippy; test — lint and tests; ci — test and build'
 
 wiki-context wiki-publish wiki-index wiki-lint wiki-journal:
 	@node "$(MODULE)/wiki.mjs" $(@:wiki-%=%)
@@ -51,10 +51,10 @@ invoke:
 fmt:
 	$(CARGO) fmt --all
 
-fmt-check:
+fmt-lint:
 	$(CARGO) fmt --all -- --check
 
-clippy: fmt-check
+clippy: fmt-lint
 	$(CARGO) clippy --locked --all-targets -- -D warnings -D clippy::cognitive-complexity \
 	  -D clippy::too-many-arguments -D clippy::too-many-lines \
 	  -D clippy::nonminimal-bool -D clippy::needless_continue \
@@ -79,9 +79,6 @@ ci: build
 
 coverage:
 	$(CARGO) llvm-cov --summary-only
-
-check:
-	$(CARGO) check --locked
 
 doc:
 	$(CARGO) doc --locked

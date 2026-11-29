@@ -9,14 +9,13 @@ import { join } from 'node:path';
 import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext, type AssistantMessage } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
-import { InboxDoc, type SubmissionDraft } from '@earendil-works/pi-durable';
+import { defineTask, InboxDoc, type SubmissionDraft } from '@earendil-works/pi-durable';
 const directory=mkdtempSync(join(tmpdir(),'philby-test-'));
 process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'frames');
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
 const guidance=readFileSync(new URL('../../FRAME.md',import.meta.url),'utf8').trim();
 writeFileSync(join(directory,'FRAME.md'),guidance);
-cpSync(new URL('../../frame-types',import.meta.url),join(directory,'frame-types'),{recursive:true});
-mkdirSync(join(directory,'shared'));writeFileSync(join(directory,'shared','Makefile'),'help:\n\t@echo shared-tool\n');
+cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','frame'),{recursive:true});writeFileSync(join(directory,'shared','Makefile'),'help:\n\t@echo shared-tool\n');
 cpSync(new URL('../../shared/frame.env.schema',import.meta.url),join(directory,'shared','frame.env.schema'));
 const {Frame,Memory,ctx,migrateFrameSettings}=await import('../src/frame.js');
 const {readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
@@ -498,49 +497,38 @@ test('frame scope survives compaction and loads independently on reopening',asyn
     assert.equal((await (await p.conversation.submit({type:'input',content:'reopened'},ctx)).wait(ctx)).status,'done');
   }finally{await p.close();await q.close();}
 });
-test('blank boot remains idle and unreadable instructions fail without retaining the lock',async()=>{
+test('legacy BOOT remains idle and unreadable instructions fail without retaining the lock',async()=>{
   const dirs=prepare('instructions-invalid');const file=join(dirs.tools,'SCOPE.md');
   rmSync(file);mkdirSync(file);
   await assert.rejects(Frame.open('instructions-invalid',fixture().models,model),/EISDIR/);
-  rmSync(file,{recursive:true});writeFileSync(file,'');writeFileSync(join(dirs.tools,'BOOT.md'),' \n\t');
+  rmSync(file,{recursive:true});writeFileSync(file,'');writeFileSync(join(dirs.tools,'BOOT.md'),'retired startup instructions');
   const f=fixture();const p=await Frame.open('instructions-invalid',f.models,model);
   try {assert.equal(f.faux.state.callCount,0);}finally{await p.close();}
 });
-test('startup queues behind saved user work and resumes its original durable task',async()=>{
-  const f=fixture([fauxAssistantMessage('working '.repeat(100))],10);
-  const p=await Frame.open('startup',f.models,model);
-  await p.operation({op:'input',content:'first user work'});await until(()=>f.faux.state.callCount===1);
-  await p.operation({op:'input',content:'queued user work'});await p.close();
-  const dirs=prepare('startup');writeFileSync(join(dirs.tools,'BOOT.md'),'restore configured workspace');
-  writeFileSync(join(dirs.tools,'Makefile'),'close:\n\t@echo closed >> closed\n');
-  const slow=fixture([fauxAssistantMessage('resuming '.repeat(100))],10);
-  const q=await Frame.open('startup',slow.models,model);
-  await until(async()=>(await q.harness.inspect(ctx)).submissions.some(s=>s.requestId?.startsWith('startup:')??false));
-  const pending=(await q.harness.inspect(ctx)).tasks.filter(t=>t.record.kind==='philby.startup');assert.equal(pending.length,1);
-  const startupId=pending[0].record.id;await q.close();
-  const r=await Frame.open('startup',fixture([fauxAssistantMessage('resumed'),fauxAssistantMessage('queued complete'),fauxAssistantMessage('startup complete')]).models,model);
+for(const status of ['queued','placed']) test(`reopen retires a legacy startup task with a ${status} input`,async()=>{
+  const name=`legacy-startup-${status}`;
+  const slow=fixture([fauxAssistantMessage('working '.repeat(100))],10);
+  const frame=await Frame.open(name,slow.models,model);
+  const legacy=defineTask<{prompt:string},{phase:'startup'},null>({
+    name:'philby.startup',version:1,initial:()=>({phase:'startup'}),
+    phases:{startup:async()=>{throw Error('Legacy startup ran');}},
+    abort:async()=>{throw Error('Legacy task handler ran');}
+  });
+  const task=await frame.conversation.commit(tx=>tx.createTask(legacy,{prompt:'old checklist'},{ownership:{kind:'conversation'},background:true}),ctx);
+  if(status==='queued') await frame.operation({op:'input',content:'user work'});
+  const checklist=await frame.conversation.submit({type:'input',whenBusy:'followUp',requestId:`startup:${task}`,entry:{kind:'philby.startup'},content:'old checklist'},ctx);
+  await until(()=>slow.faux.state.callCount===1);
+  assert.equal((await checklist.status(ctx)).status,status);
+  await frame.close();
+  const resumed=fixture();
+  const reopened=await Frame.open(name,resumed.models,model);
   try {
-    await until(async()=>(await r.harness.getTask(startupId,ctx))?.state.status==='terminal');
-    await r.conversation.waitForIdle(ctx);
-    const entries=(await r.conversation.context(ctx)).entries;
-    assert.equal(entries.filter(e=>e.kind==='philby.startup').length,1);
-    const inputs=(await r.conversation.context(ctx)).messages.filter(m=>m.role==='user').map(m=>JSON.stringify(m.content));
-    assert.deepEqual(inputs.map(content=>content.includes('restore configured workspace')?'startup':content.includes('queued user work')?'queued':'first'),['first','queued','startup']);
-    assert.deepEqual(await r.operation({op:'close'}),{closed:true});
-    await r.close();assert.equal(readFileSync(join(dirs.tools,'closed'),'utf8'),'closed\nclosed\n');
-  }finally{await r.close();}
-});
-test('close waits for teardown and exposes its failure while releasing resources',async()=>{
-  const dirs=prepare('close-failure');writeFileSync(join(dirs.tools,'BOOT.md'),'restore');
-  writeFileSync(join(dirs.tools,'Makefile'),'close:\n\t@echo teardown-failed >&2; echo closed >> closed; exit 7\n');
-  const p=await Frame.open('close-failure',fixture().models,model);
-  await assert.rejects(request('close-failure',{op:'close'}),/teardown-failed/);
-  assert.equal(readFileSync(join(dirs.tools,'closed'),'utf8'),'closed\n');
-  await assert.rejects(p.close(),/teardown-failed/);
-  assert.equal(readFileSync(join(dirs.tools,'closed'),'utf8'),'closed\n');
-  writeFileSync(join(dirs.tools,'Makefile'),'close:\n\t@sleep .1; echo closed >> closed\n');
-  const q=await Frame.open('close-failure',fixture().models,model);
-  try {assert.deepEqual(await request('close-failure',{op:'close'}),{closed:true});assert.equal(readFileSync(join(dirs.tools,'closed'),'utf8'),'closed\nclosed\n');}finally{await q.close();}
+    await reopened.conversation.waitForIdle(ctx);
+    assert.equal((await reopened.harness.getTask(task,ctx))?.state.status,'terminal');
+    assert.equal((await (await reopened.harness.submission(checklist.id,ctx))?.status(ctx))?.status,'unanswered');
+    assert.equal(resumed.faux.state.callCount,status==='queued'?1:0);
+    if(status==='queued') assert.match(JSON.stringify(await reopened.operation({op:'capture'})),/user work[\s\S]*done/);
+  }finally{await reopened.close();}
 });
 test('isolated memory, tools, durable conversation and lifetime lock',async()=>{
   writeFrameSettings(prepare('alpha').tools,{model,memory:true});
@@ -1026,28 +1014,6 @@ test('new session cancels queued inputs while preserving request identities acro
     assert.doesNotMatch(current,/queued before reset/);
   }finally{await p.close();}
 });
-test('new session cancels the running opening checklist',async()=>{
-  const dirs=prepare('new-startup');
-  writeFileSync(join(dirs.tools,'BOOT.md'),'old opening checklist');
-  writeFileSync(join(dirs.tools,'Makefile'),'close:\n\t@true\n');
-  const f=fixture([fauxAssistantMessage('opening '.repeat(100)),fauxAssistantMessage('fresh')],10);
-  const p=await Frame.open('new-startup',f.models,model);
-  try {
-    await until(()=>f.faux.state.callCount===1);
-    const startup=(await p.harness.inspect(ctx)).tasks.find(task=>task.record.kind==='philby.startup');
-    assert.ok(startup);
-    await p.operation({op:'new'});
-    const canceled=await p.harness.getTask(startup.record.id,ctx);
-    assert.ok(canceled?.state.status==='terminal');
-    assert.equal(canceled.state.outcome.status,'aborted');
-    assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
-    assert.deepEqual((await p.operation({op:'capture'}) as any[]).map(entry=>entry.kind),['pi.reset']);
-    await p.operation({op:'input',content:'fresh request'});
-    await p.conversation.waitForIdle(ctx);
-    assert.equal(f.faux.state.callCount,2);
-    assert.doesNotMatch(JSON.stringify(await p.operation({op:'capture'})),/old opening checklist/);
-  }finally{await p.close();}
-});
 test('new session waits for in-flight input and admits later input into fresh context',{timeout:10000},async(t)=>{
   const f=fixture([fauxAssistantMessage('first response'),fauxAssistantMessage('second response')]);
   const p=await Frame.open('new-input-race',f.models,model);
@@ -1128,7 +1094,7 @@ test('a migrated frame reopens its saved conversation and memory',async()=>{
   const history=(await original.conversation.context(ctx)).messages;
   await original.close();
   const tools=paths('migration-resume').tools;
-  renameSync(join(tools,'.frame-type'),join(tools,'.pane-type'));
+  writeFileSync(join(tools,'.pane-type'),'plain\n');
   renameSync(join(directory,'frames'),join(directory,'panes'));
   migrateFrames(join(directory,'panes'),join(directory,'frames'));
   const reopened=await Frame.open('migration-resume',config.models,()=>{throw Error('must retain saved model');});

@@ -6,7 +6,7 @@ Generate local PowerPoint presentations with PptxGenJS through Make. Each invoca
 make -C shared slides-diagnose
 make -C shared slides-generate \
   PROMPT_FILE=/absolute/path/deck.js OUTPUT=/absolute/path/deck-v1.pptx
-make -C shared slides-check slides-test
+make -C shared slides-lint slides-test
 ```
 
 The module also exposes the same operations directly:
@@ -15,7 +15,7 @@ The module also exposes the same operations directly:
 make -C shared/slides diagnose
 make -C shared/slides generate \
   PROMPT_FILE=/absolute/path/deck.js OUTPUT=/absolute/path/deck-v1.pptx
-make -C shared/slides check test
+make -C shared/slides lint test
 ```
 
 `make deps` installs PptxGenJS 4.0.1 through the root npm lockfile. A version-scoped override pins its `image-size` dependency to patched 2.0.4; the PptxGenJS 4.0.1 bundles do not call that dependency. `diagnose` checks the runtime and library by serializing a small presentation in memory and reports JSON to stdout; it does not create a deck.

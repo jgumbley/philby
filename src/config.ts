@@ -57,6 +57,7 @@ export function frameEnvironment(directory:string,id:string,framesRoot:string) {
   const values:NodeJS.ProcessEnv={...loaded.values,PHILBY_FRAME:id,PHILBY_FRAMES_DIR:framesRoot};
   delete values.id;
   const result=environment(values);
+  if(!localKeys.includes('PANES')) delete result.PANES;
   delete result.id;
   return result;
 }

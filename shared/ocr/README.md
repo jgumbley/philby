@@ -23,8 +23,8 @@ Each invocation runs one process with two OCR workers and releases Scribe resour
 ## Checks
 
 ```sh
-make -C shared ocr-check ocr-test
-make -C shared/ocr check test
+make -C shared ocr-lint ocr-test
+make -C shared/ocr lint test
 ```
 
 On 2026-10-27, diagnostics, syntax checks and all seven OCR integration tests passed on macOS arm64 with Node 24.10.0. The tests use generated PNG/JPEG and native, scanned and mixed PDFs, with network access blocked. They cover repeated text, blank pages, literal filenames, exclusive output and concurrent process cleanup. Core checks and all 55 application tests also passed. Linux verification is pending a separate session; [linux.txt](../../linux.txt) lists the required checks. Fixture results do not establish accuracy on every document.

@@ -1,6 +1,6 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { TuiMainScreen, ProcessTerminal, Input, SelectList, Editor, Markdown, Text, Container, Loader, matchesKey, type MarkdownTheme } from '@earendil-works/pi-tui';
-import { AgentDoc, LiveDoc } from '@earendil-works/pi-durable';
+import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
 import { modelScope } from './models.js';
 import { Frame, PlanMode, ctx } from './frame.js';
@@ -19,45 +19,41 @@ export function assistantWarnings(message:Pick<AssistantMessage,'stopReason'|'co
   for(const part of message.content) if(part.type==='toolCall' && part.argumentsError) warnings.push(`${part.name} was not executed: invalid tool arguments. ${part.argumentsError.split('\n')[0]}`);
   return warnings;
 }
-export function selectFrame(open:(id:string,type?:string)=>Promise<void>,frames:{id:string;running:boolean;lastUsed:number}[],types:string[]):Promise<void> {
+export function selectFrame(open:(id:string)=>Promise<void>,frames:{id:string;running:boolean;lastUsed:number}[]):Promise<void> {
   if(!process.stdin.isTTY) throw Error('Frame selection requires a terminal');
   const tui=new TuiMainScreen(new ProcessTerminal());
   const header=new Text('',0,1);
   const content=new Container();
   const input=new Input({prompt:'Frame ID: '});
-  const frameList=(ordered:typeof frames)=>new SelectList([{value:'',label:'New frame…',description:'Choose a type and ID'},...ordered.map(p=>({value:p.id,label:p.id,description:p.running?'Open — switch to frame':'Closed — resume conversation'}))],8,selectTheme);
+  const frameList=(ordered:typeof frames)=>new SelectList([{value:'',label:'New frame…'},...ordered.map(p=>({value:p.id,label:p.id,description:p.running?'Open — switch to frame':'Closed — resume conversation'}))],8,selectTheme);
   let byLastUsed=true;
-  let step:'frames'|'types'|'id';
-  const recipes=new SelectList(types.map(value=>({value,label:value})),8,selectTheme);
-  let selectedType=types[0];
+  let step:'frames'|'id';
   const info=new Text('',0,1);
   tui.addChild(header);tui.addChild(content);tui.addChild(info);
   return new Promise(resolve=>{
     let busy=false;
     const cancel=()=>{if(!busy){tui.stop();resolve();}};
-    input.onEscape=()=>{if(!busy)show('types');};
-    const submit=async (value:string,type?:string)=>{
+    input.onEscape=()=>{if(!busy){if(frames.length)show('frames');else cancel();}};
+    const submit=async (value:string)=>{
       if(busy) return;
       try {
         validateFrameId(value);busy=true;info.setText(dim(`Opening ${value}…`));tui.requestRender();
-        await open(value,type);tui.stop();resolve();
+        await open(value);tui.stop();resolve();
       } catch(error) {busy=false;info.setText(String(error));tui.requestRender();}
     };
     const show=(next:typeof step)=>{
       step=next;
-      header.setText(accent(step==='id'?'Choose a frame ID':step==='types'?'Choose a frame type':'Open a frame'));
+      header.setText(accent(step==='id'?'Choose a frame ID':'Open a frame'));
       const ordered=byLastUsed?[...frames].sort((a,b)=>b.lastUsed-a.lastUsed || a.id.localeCompare(b.id)):frames;
       const list=frameList(ordered);
-      list.onSelect=item=>{if(busy)return;if(item.value)void submit(item.value);else show('types');};
+      list.onSelect=item=>{if(busy)return;if(item.value)void submit(item.value);else {input.setValue('');show('id');}};
       list.onCancel=cancel;
-      const view=step==='id'?input:step==='types'?recipes:list;content.clear();content.addChild(view);tui.setFocus(view);
-      info.setText(dim(step==='id'?'Enter opens · Esc returns to types':step==='types'?`↑/↓ select · Enter chooses ID · Esc ${frames.length?'returns to frames':'cancels'}`:`↑/↓ select · Enter opens · Esc cancels · Tab sort (${byLastUsed?'last used':'name'})`));tui.requestRender();
+      const view=step==='id'?input:list;content.clear();content.addChild(view);tui.setFocus(view);
+      info.setText(dim(step==='id'?'Enter opens':`↑/↓ select · Enter opens · Esc cancels · Tab sort (${byLastUsed?'last used':'name'})`));tui.requestRender();
     };
-    input.onSubmit=value=>submit(value,selectedType);
-    recipes.onSelect=item=>{if(busy)return;selectedType=item.value;input.setValue('');show('id');};
-    recipes.onCancel=()=>{if(!busy){if(frames.length)show('frames');else cancel();}};
+    input.onSubmit=submit;
     tui.addInputListener(data=>{if(busy)return {consume:true};if(step==='frames' && matchesKey(data,'tab')){byLastUsed=!byLastUsed;show('frames');return {consume:true};}if(matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d')){cancel();return {consume:true};}});
-    show(frames.length?'frames':'types');tui.start();
+    show(frames.length?'frames':'id');tui.start();
   });
 }
 export async function startTui(frame:Frame,quit:()=>Promise<void>) {
@@ -77,12 +73,10 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   let tail=state.value.entries.at(-1)?.id;
   let transcript=await frame.conversation.context(ctx);
   const planState=await frame.harness.watchDoc(PlanMode,frame.conversation.id,ctx);
-  const liveState=await frame.harness.watchDoc(LiveDoc,frame.conversation.id,ctx);
-  const agentState=await frame.harness.watchDoc(AgentDoc,frame.conversation.id,ctx);
+  const currentModel=()=>(state.value.docs[AgentDoc.definition.kind] as AgentState | undefined)?.model;
   const render=()=>{
     history.clear();
     for(const e of transcript.entries) {
-      if(e.kind==='philby.startup') {history.addChild(new Text(dim('Opening checklist'),0,1));continue;}
       for(const m of e.model || []) {
       if(m.role==='system') continue;
       if(m.role==='toolResult') {
@@ -96,7 +90,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       }
     }
     }
-    const live=liveState?.value;
+    const live=state.value.docs[LiveDoc.definition.kind] as LiveState | undefined;
     if(live?.run) {
       if(!loader) {
         startedAt=performance.now();
@@ -109,7 +103,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     const partial=textContent(live?.generation?.message?.content);
     if(partial) history.addChild(new Markdown(partial,0,1,theme));
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`› ${tool.name} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
-    const model=agentState?.value.model;
+    const model=currentModel();
     const planActive=planState?.value?.active||false;
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}${planActive?'  PLAN MODE':''}`));
     info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/help · /model · /memory · /plan · /tools · /quit · Esc stop · Ctrl-O tool output`));
@@ -121,9 +115,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(next!==tail) {transcript=await frame.conversation.context(ctx);tail=next;}
     if(!frame.closing)render();
   });
-  const documentWatches=[planState,liveState,agentState];
-  for(const watch of documentWatches)watch?.start(async()=>{if(!frame.closing)render();});
-  const watches=[state,...documentWatches];
+  planState?.start(async()=>{if(!frame.closing)render();});
+  const watches=[state,planState];
   for(const watch of watches)if(watch)void watch.closed.then(end=>{if(end.kind==='failed' || end.kind==='listener_error')frame.onError(end.error);});
   const timer=setInterval(render,1000);
   frame.onError=e=>{if(frame.closing){console.error(String(e));process.exitCode=1;}else{panel=String(e);render();}};
@@ -134,7 +127,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     const runtime=frame.models;
     if(!(runtime instanceof ModelRuntime)) throw Error('Model selection requires the Pi model runtime');
     const selection=await modelScope(runtime);
-    const current=(await frame.conversation.agent(ctx)).model;
+    const current=currentModel();
     if(frame.closing) return;
     const selected=current?runtime.getModel(current.provider,current.modelId):undefined;
     modelPicker=new ModelSelectorComponent(tui,selected,runtime,selection.scopedModels,choice=>{

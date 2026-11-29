@@ -12,17 +12,17 @@ override PROMPT_FILE := $(value PROMPT_FILE)
 override OUTPUT := $(value OUTPUT)
 export PROMPT PROMPT_FILE OUTPUT
 override MAKEOVERRIDES :=
-.PHONY: help deps generate diagnose check test
+.PHONY: help deps generate diagnose lint test
 help:
 	@echo 'generate OUTPUT=new.pptx — async JavaScript body receiving pptx, from PROMPT_FILE, prompt, or stdin'
 	@echo 'Creates OUTPUT exclusively; relative paths use the current working directory'
 	@echo 'diagnose — verify PptxGenJS and serialize a presentation in memory'
-	@echo 'check test — validate the shared slide tool with temporary presentations'
+	@echo 'lint test — validate the shared slide tool with temporary presentations'
 deps:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" deps >&2
 generate diagnose: deps
 	@node "$(MODULE)/slides.mjs" $@
-check: deps
+lint: deps
 	@node --check "$(MODULE)/slides.mjs"
 	@node --check "$(MODULE)/examples/branded.js"
 	@node --check "$(MODULE)/test/slides.test.mjs"

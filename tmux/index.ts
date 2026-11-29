@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
-import { root, framesRoot, runtimeDir, prepare, markUsed, paths, validateFrameId } from '../src/store.js';
+import { root, framesRoot, runtimeDir, markUsed, paths, validateFrameId } from '../src/store.js';
 import { invocationEnvironment, piAgentDir } from '../src/config.js';
 import { request, running } from '../src/ipc.js';
 import { installKittyNavigation } from './kitty.js';
@@ -36,7 +36,7 @@ function launch(action:string,...args:string[]) {
   let environmentFile=environmentFiles.get(owned);
   if(!environmentFile) {
     const env:NodeJS.ProcessEnv={...(owned?process.env:invocationEnvironment),PHILBY_ROOT:root,PHILBY_FRAMES_DIR:framesRoot,PHILBY_TMUX_SOCKET:server(),PI_CODING_AGENT_DIR:piAgentDir};
-    for(const key of ['id','TYPE','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete env[key];
+    for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete env[key];
     if(!owned) delete env.PHILBY_FRAME;
     mkdirSync(launchDirectory(),{recursive:true,mode:0o700});
     environmentFile=join(launchDirectory(),`${randomUUID()}.json`);
@@ -70,11 +70,10 @@ async function attach(id:string) {
     await new Promise<void>((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(Error(`tmux exited ${code}`)));});
   } else console.log(id);
 }
-export async function openFrame(id:string,type?:string) {
+export async function openFrame(id:string) {
   const mutex=openingLock();
   let target:string;
   try {
-    prepare(id,type);
     const current=await running(id);
     const existing=ownerWindow(id);
     if(current) {if(!existing) throw Error(`${id} is running without a tmux view`); target=existing;}

@@ -20,7 +20,7 @@ override MAX_BYTES := $(value MAX_BYTES)
 override MAX_SLIDES := $(value MAX_SLIDES)
 export PROMPT PROMPT_FILE GOOGLE_ACCOUNT CREDENTIALS_FILE URL SPACE TYPE SINCE OUTPUT RANGE MAX_BYTES MAX_SLIDES
 override MAKEOVERRIDES :=
-.PHONY: help credentials login diagnose read spaces messages export download check test
+.PHONY: help credentials login diagnose read spaces messages export download lint test
 help:
 	@echo 'Requires the current gogcli executable on PATH; installation belongs to setup-system'
 	@echo 'credentials CREDENTIALS_FILE=path — register an OAuth client JSON file with gog'
@@ -33,10 +33,10 @@ help:
 	@echo 'export GOOGLE_ACCOUNT=email SPACE=spaces/... SINCE=RFC3339 OUTPUT=new.json — export messages since a timestamp'
 	@echo 'download GOOGLE_ACCOUNT=email URL=link OUTPUT=new-file — download a Drive file'
 	@echo 'Output files are created privately and never overwrite existing paths; API failures return nonzero'
-	@echo 'check test — syntax checks and deterministic shared-tool contract tests; no Google account required'
+	@echo 'lint test — syntax checks and deterministic shared-tool contract tests; no Google account required'
 credentials login diagnose read spaces messages export download:
 	@node "$(MODULE)/google-workspace.mjs" $@
-check:
+lint:
 	@node --check "$(MODULE)/google-workspace.mjs"
 	@for file in "$(MODULE)"/test/*.mjs; do node --check "$$file"; done
 test:

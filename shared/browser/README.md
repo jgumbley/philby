@@ -86,10 +86,10 @@ Await every operation and finish all work before returning. Do not leave backgro
 ## Verification
 
 ```sh
-make -C shared/browser check test
+make -C shared/browser lint test
 ```
 
-The shared aliases `browser-check` and `browser-test` run the same checks. Automated browser checks use temporary profiles, local fixture pages and isolated tmux servers. No personal profile is used by the automated suite.
+The shared aliases `browser-lint` and `browser-test` run the same checks. Automated browser checks use temporary profiles, local fixture pages and isolated tmux servers. No personal profile is used by the automated suite.
 
 On 2026-10-26, the persistent service passed all 25 browser tests on macOS arm64 with Node 24.10.0. All 11 tmux tests and 55 core tests passed, together with the core and browser typechecks.
 

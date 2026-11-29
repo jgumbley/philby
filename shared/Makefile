@@ -30,10 +30,10 @@ override export MAX_BYTES := $(value MAX_BYTES)
 override export MAX_SLIDES := $(value MAX_SLIDES)
 BROWSER_TOOLS := browser-connect browser-disconnect browser-status browser-tabs browser-run
 WIKI_TOOLS := wiki-context wiki-publish wiki-index wiki-lint wiki-browse wiki-pane-view wiki-journal
-GOOGLE_WORKSPACE_TOOLS := google-workspace-credentials google-workspace-login google-workspace-diagnose google-workspace-read google-workspace-spaces google-workspace-messages google-workspace-export google-workspace-download google-workspace-check google-workspace-test
-.PHONY: help $(BROWSER_TOOLS) browser-check browser-test $(WIKI_TOOLS) wiki-check wiki-test full-pi provider-models
+GOOGLE_WORKSPACE_TOOLS := google-workspace-credentials google-workspace-login google-workspace-diagnose google-workspace-read google-workspace-spaces google-workspace-messages google-workspace-export google-workspace-download google-workspace-lint google-workspace-test
+.PHONY: help $(BROWSER_TOOLS) browser-lint browser-test $(WIKI_TOOLS) wiki-engine-lint wiki-test full-pi provider-models
 help:
-	@echo 'config-check; frame-config-check id=<id>; frame-config-migrate id=<id> — validate or migrate configuration through the root Makefile'
+	@echo 'config-lint; frame-config-lint id=<id>; frame-config-migrate id=<id> — validate or migrate configuration'
 	@echo 'provider-models [PROVIDER=name] — list available chat models from Pi'
 	@echo 'full-pi — open the complete native Pi interface using this checkout’s .pi/agent configuration'
 	@echo 'ask reason twitter — fresh independent consultations, no local tools or frame context'
@@ -46,12 +46,12 @@ help:
 	@echo 'Without TAB, page is undefined; browser is always available'
 	@echo 'BROWSER_ENDPOINT=ws://... or wss://... overrides Chrome channel discovery / Firefox localhost:9222/session'
 	@echo 'Calls share the service connection and serialize. Status shows the busy caller and queue. Scripts are never replayed.'
-	@echo 'browser-check / browser-test — validate shared/browser; setup and examples: shared/browser/README.md'
+	@echo 'browser-lint / browser-test — validate shared/browser; setup and examples: shared/browser/README.md'
 	@echo 'ocr INPUT=local.pdf|png|jpg|jpeg [OUTPUT=new.txt] — local English text extraction with Scribe.js'
-	@echo 'ocr-diagnose / ocr-check / ocr-test — check dependencies / syntax / temporary document tests'
+	@echo 'ocr-diagnose / ocr-lint / ocr-test — check dependencies / syntax / temporary document tests'
 	@echo 'OCR prints text with form-feed page separators; OUTPUT saves without overwriting; shared/ocr/README.md'
 	@echo 'slides-generate OUTPUT=new.pptx — PptxGenJS async body receiving pptx, from PROMPT_FILE, prompt, or stdin'
-	@echo 'slides-diagnose / slides-check / slides-test — dependency diagnostics and local generation checks'
+	@echo 'slides-diagnose / slides-lint / slides-test — dependency diagnostics and local generation checks'
 	@echo 'Slides preserve existing outputs; use absolute paths with make -C; shared/slides/README.md'
 	@echo 'Google Workspace requires the current gogcli executable on PATH; install through setup-system'
 	@echo 'google-workspace-credentials CREDENTIALS_FILE=path; google-workspace-login GOOGLE_ACCOUNT=email — authorize read-only Chat/Drive/Docs/Sheets/Slides'
@@ -60,27 +60,27 @@ help:
 	@echo 'google-workspace-spaces GOOGLE_ACCOUNT=email [TYPE=all|space|direct|group] [OUTPUT=new.json] — list Chat spaces with last-message times'
 	@echo 'google-workspace-messages GOOGLE_ACCOUNT=email SPACE=spaces/... [OUTPUT=new.json] — messages oldest first'
 	@echo 'google-workspace-export GOOGLE_ACCOUNT=email SPACE=spaces/... SINCE=RFC3339 OUTPUT=new.json — export messages since an explicit timestamp'
-	@echo 'google-workspace-diagnose [GOOGLE_ACCOUNT=email] / google-workspace-check / google-workspace-test; shared/google-workspace/README.md'
+	@echo 'google-workspace-diagnose [GOOGLE_ACCOUNT=email] / google-workspace-lint / google-workspace-test; shared/google-workspace/README.md'
 	@echo 'Wiki: GRAPH_ROOT=existing graph directory; wiki-context uses PROMPT_FILE, prompt, or stdin'
 	@echo 'wiki-publish CHANGE=stable-change-id; wiki-index; wiki-lint; commands serialize per graph'
 	@echo 'wiki-browse GRAPH_ROOT=path — local read-only terminal browser'
 	@echo 'wiki-journal GRAPH_ROOT=path — immediately append PROMPT_FILE, prompt or stdin to the published daily journal'
-	@echo 'wiki-check / wiki-test — check / validate the owned Rust source in shared/graphwiki'
+	@echo 'wiki-engine-lint / wiki-test — lint / test the owned Rust source in shared/graphwiki'
 include $(ROOT)/shared/consult.mk $(ROOT)/shared/panes.mk $(ROOT)/shared/search.mk
 .PHONY: wiki-pane
 wiki-pane:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared
-$(BROWSER_TOOLS) browser-check browser-test:
+$(BROWSER_TOOLS) browser-lint browser-test:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/browser/Makefile" $(@:browser-%=%)
-.PHONY: ocr ocr-diagnose ocr-check ocr-test
-ocr ocr-diagnose ocr-check ocr-test: override MAKEOVERRIDES :=
+.PHONY: ocr ocr-diagnose ocr-lint ocr-test
+ocr ocr-diagnose ocr-lint ocr-test: override MAKEOVERRIDES :=
 ocr:
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/ocr/Makefile" run
-ocr-diagnose ocr-check ocr-test:
+ocr-diagnose ocr-lint ocr-test:
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/ocr/Makefile" $(@:ocr-%=%)
-.PHONY: slides-generate slides-diagnose slides-check slides-test
-slides-generate slides-diagnose slides-check slides-test: override MAKEOVERRIDES :=
-slides-generate slides-diagnose slides-check slides-test:
+.PHONY: slides-generate slides-diagnose slides-lint slides-test
+slides-generate slides-diagnose slides-lint slides-test: override MAKEOVERRIDES :=
+slides-generate slides-diagnose slides-lint slides-test:
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/slides/Makefile" $(@:slides-%=%)
 .PHONY: $(GOOGLE_WORKSPACE_TOOLS)
 $(GOOGLE_WORKSPACE_TOOLS): override MAKEOVERRIDES :=
@@ -88,13 +88,16 @@ $(GOOGLE_WORKSPACE_TOOLS):
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/google-workspace/Makefile" $(@:google-workspace-%=%)
 $(WIKI_TOOLS):
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/graphwiki/Makefile" $@
-wiki-check:
-	@$(MAKE) --no-print-directory -C "$(ROOT)/shared/graphwiki" check
+wiki-engine-lint:
+	@$(MAKE) --no-print-directory -C "$(ROOT)/shared/graphwiki" lint
 wiki-test:
 	@$(MAKE) --no-print-directory -C "$(ROOT)/shared/graphwiki" ci
 full-pi provider-models:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@node --disable-warning=ExperimentalWarning "$(ROOT)/shared/$@.mjs"
-.PHONY: config-check frame-config-check frame-config-migrate
-config-check frame-config-check frame-config-migrate:
+.PHONY: config-lint frame-config-lint frame-config-migrate
+config-lint:
 	@$(MAKE) --no-print-directory -C "$(ROOT)" $@
+frame-config-lint frame-config-migrate:
+	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
+	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/cli.js" $(@:frame-config-migrate=config-migrate)

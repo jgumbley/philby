@@ -1,13 +1,12 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { root, framesRoot, validateFrameId, locked, lock, configured, frameTypes, paths, prepare, lastUsed } from './store.js';
+import { root, framesRoot, validateFrameId, locked, lock, paths, lastUsed } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
 import { migrateFrames } from './migration.js';
 import { models } from './models.js';
-import { modelReference } from './providers.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
 import { Frame, capture, ctx, migrateFrameSettings } from './frame.js';
@@ -17,7 +16,11 @@ import { Harness, createRegistry } from '@earendil-works/pi-durable';
 import { createModels } from '@earendil-works/pi-ai';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-function saved() {return existsSync(framesRoot)?readdirSync(framesRoot).filter(s=>/^[a-z0-9][a-z0-9-]*$/.test(s) && configured(s)):[];}
+function saved() {
+  if(!existsSync(framesRoot)) return [];
+  return readdirSync(framesRoot).filter(id=>/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)
+    && statSync(join(framesRoot,id),{throwIfNoEntry:false})?.isDirectory());
+}
 async function prompt() {
   if(process.env.PROMPT_FILE) return readFileSync(process.env.PROMPT_FILE,'utf8');
   if(process.env.PROMPT) return process.env.PROMPT;
@@ -35,18 +38,17 @@ async function cleanup(current?:Frame) {
 }
 async function main() {
   const command=process.argv[2] || 'open';const destination=process.argv[3] || process.env.id;
-  const type=process.env.TYPE || undefined;
-  if(command==='config-check') {console.log('Instance configuration valid.');return;}
+  if(command==='config-lint') {console.log('Instance configuration valid.');return;}
   if(command==='migrate') {
     console.log(JSON.stringify(migrateFrames(process.env.INPUT || join(root,'panes'),framesRoot),null,2));
     console.log('Reopen migrated frames before further work; existing processes retain their old paths.');
     return;
   }
-  for(const key of ['id','TYPE','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
-  if(command==='name') return selectFrame(openFrame,await Promise.all(saved().sort().map(async id=>({id,running:!!await running(id),lastUsed:lastUsed(id)}))),frameTypes());
+  for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
+  if(command==='name') return selectFrame(openFrame,await Promise.all(saved().sort().map(async id=>({id,running:!!await running(id),lastUsed:lastUsed(id)}))));
   if(command==='new') return openSelector();
   if(command==='reload-controls') return installCloseBinding();
-  if(command==='open') return destination?openFrame(validateFrameId(destination),type):openSelector();
+  if(command==='open') return destination?openFrame(validateFrameId(destination)):openSelector();
   if(command==='list') {
     console.log('Frame ID\tState (saved = closed)');
     for(const s of saved()) console.log(`${s}\t${await running(s)?'running':'saved'}`);
@@ -102,17 +104,15 @@ async function main() {
   if(!selected) throw Error(`Supply id=<frame> for ${command}, or run from a frame`);
   const id=validateFrameId(selected);
   if(command==='config-migrate') {console.log(JSON.stringify(await migrateFrameSettings(id)));return;}
-  if(command==='frame-config-check') {
+  if(command==='frame-config-lint') {
     frameEnvironment(paths(id).tools,id,framesRoot);
     const settings=readFrameSettings(paths(id).tools);
-    if(!settings) throw Error('Missing frame.env; open a new frame or run make frame-config-migrate for a saved frame');
+    if(!settings) throw Error('Missing frame.env; open a new frame or run make -C shared frame-config-migrate for a saved frame');
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }
   if(command==='serve') {
-    const environment=frameEnvironment(prepare(id).tools,id,framesRoot);
-    applyEnvironment(environment);
-    const config=await models();const frame=await Frame.open(id,config.models,()=>config.model ?? modelReference(process.env.DEFAULT_MODEL),environment);
+    const frame=await Frame.open(id);
     const close=()=>{void frame.close().catch(e=>{console.error(String(e));process.exitCode=1;});};
     for(const signal of ['SIGTERM','SIGINT','SIGHUP'] as const) process.on(signal,close);
     if(process.stdin.isTTY) await startTui(frame,()=>cleanup(frame));

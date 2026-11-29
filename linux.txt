@@ -13,8 +13,7 @@ Do not record credentials, cookies, private page content or conversation logs.
    make deps
    make help
    make -C shared help
-   make -C shared/browser check test
-   make check-all test-all
+   make test
 
    Report missing prerequisites and failed targets explicitly. Graphwiki still
    requires Rust, Cargo and flock; the browser module does not require flock.
@@ -125,8 +124,7 @@ public or disposable fixtures; do not record private document text.
    make deps
    make -C shared help
    make -C shared ocr-diagnose
-   make -C shared ocr-check ocr-test
-   make check-all test-all
+   make test
 
    Confirm the diagnostic identifies the platform/runtime, imports the native
    canvas dependency and finds the pinned local English model assets. Report

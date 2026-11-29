@@ -15,8 +15,8 @@ pass through article review or batch staging.
 Run from the owning frame:
 
 ```sh
-make editorial-check
-make editorial-check CHANGE=stable-change-id
+make editorial-lint
+make editorial-lint CHANGE=stable-change-id
 make publish CHANGE=stable-change-id
 make lint
 ```

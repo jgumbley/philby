@@ -11,7 +11,7 @@ invocation or database. A read-only terminal browser runs locally on demand.
 ```sh
 make
 make ci
-make check
+make lint
 make fmt
 make complexity
 make ci release
@@ -113,8 +113,8 @@ The same targets remain available through `make -f shared/Makefile`. Context
 accepts `PROMPT_FILE`, `prompt`, or stdin; publish accepts `CHANGE`. Relative
 paths resolve from the caller's working directory; use `-f` to preserve that
 directory. Commands serialize per canonical graph root with `flock`; external
-editors must still respect the single-writer rule. Shared `wiki-check` and
-`wiki-test` delegate to this module's `check` and `ci` targets. The module's
+editors must still respect the single-writer rule. Shared `wiki-engine-lint` and
+`wiki-test` delegate to this module's `lint` and `ci` targets. The module's
 `lint` target runs Clippy; `wiki-lint` checks a graph.
 
 The local `wiki.mjs` adapter dispatches to this directory's `make invoke`, supplying

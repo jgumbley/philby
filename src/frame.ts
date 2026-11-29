@@ -1,21 +1,19 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { createRegistry, defineDoc, defineExtension, defineTask, section, wrapTool, configure, Harness, AgentDoc, LiveDoc, InboxDoc, ResetEntry, ROOT_CONVERSATION_ID, type Conversation, type ToolRegistration } from '@earendil-works/pi-durable';
+import { createRegistry, defineDoc, defineExtension, section, wrapTool, configure, Harness, AgentDoc, LiveDoc, InboxDoc, ResetEntry, ROOT_CONVERSATION_ID, type Conversation, type ToolRegistration } from '@earendil-works/pi-durable';
 import { createModels } from '@earendil-works/pi-ai';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { join } from 'node:path';
-import { readFileSync, rmSync, existsSync } from 'node:fs';
+import { constants, copyFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { lock, prepare, paths, root, framesRoot } from './store.js';
 import { listen, type Command } from './ipc.js';
-import { modelChoices, refreshModels, type ModelChoice } from './models.js';
-import type { ModelReference } from './providers.js';
+import { models as loadModels, modelChoices, refreshModels, type ModelChoice } from './models.js';
+import { modelReference, type ModelReference } from './providers.js';
 import { harnessSettings, modelThinkingLevel } from './settings.js';
-import { frameEnvironment } from './config.js';
+import { applyEnvironment, frameEnvironment } from './config.js';
 import { frameContext } from './frame-context.js';
 import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFrameSettings, type FrameSettings } from './frame-config.js';
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
@@ -54,17 +52,6 @@ function planGate(tool: ToolRegistration) {
     return current.execute(args, api, context);
   }}));
 }
-const Startup = defineTask<{prompt:string}, {phase:'startup'}, null>({
-  name:'philby.startup', version:1, initial:()=>({phase:'startup'}),
-  phases:{startup:async(task,runtime,context)=>{
-    const conversation=(await runtime.conversation(runtime.conversationId,context))!;
-    const submission=await conversation.submit({type:'input',whenBusy:'followUp',requestId:`startup:${task.id}`,entry:{kind:'philby.startup'},content:`Opening checklist from BOOT.md:\n${task.input.prompt}\nInspect current state before changing it. Use the frame's Make targets and verify the result. Report failures explicitly.`},context);
-    const result=await submission.wait(context);
-    if(result.status!=='done') throw Error(`Opening checklist ${result.status}`);
-    await runtime.commit(()=>({status:'terminal',outcome:{status:'completed',result:null}}),context);
-  }},
-  abort:async(_task,runtime,context)=>{await runtime.commit(()=>({status:'terminal',outcome:{status:'aborted'}}),context);}
-});
 function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,environment?:NodeJS.ProcessEnv) {
   const directory=paths(id).tools;
   const selected=models.getModel(frameSettings.model.provider,frameSettings.model.modelId);
@@ -80,6 +67,7 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
   };
 }
 export class Frame {
+  models!: Models;
   harness!: Harness;
   conversation!: Conversation;
   env!: NodeExecutionEnv;
@@ -90,37 +78,41 @@ export class Frame {
   onError: (error: unknown) => void = e => console.error(String(e));
   private closure?: Promise<void>;
   private hasLaunchedPanes = false;
-  private boot = false;
-  private shellEnv!:NodeJS.ProcessEnv;
   private configuration!:ReturnType<typeof frameConfiguration>;
   private settingsUpdate:Promise<unknown>=Promise.resolve();
   private admissions:Promise<unknown>=Promise.resolve();
   private readonly makefiles: Record<string,string>;
-  private constructor(readonly id: string, readonly models: Models) {
+  private constructor(readonly id: string) {
     this.makefiles={shared:join(root,'shared','Makefile'),frame:join(paths(id).tools,'Makefile')};
   }
   private tools() {
     return Object.fromEntries(Object.entries(this.makefiles).map(([label,file])=>[label,readFileSync(file,'utf8')]));
   }
-  static async open(id: string, models: Models, model: ModelReference | (()=>ModelReference), environment?:NodeJS.ProcessEnv) {
-    const p = new Frame(id,models);
+  static async open(id: string, models?: Models, model: ModelReference | (()=>ModelReference) = ()=>modelReference(process.env.DEFAULT_MODEL)) {
+    const dirs=prepare(id);
+    const p = new Frame(id);
     p.release = lock(id);
     try {
-      const dirs = prepare(id);
       const database=join(dirs.state,'durable.sqlite');
       const saved=readFrameSettings(dirs.tools);
-      if(!saved && existsSync(database)) throw Error(`Missing frame.env; run make frame-config-migrate id=${id}`);
+      if(!saved && existsSync(database)) throw Error(`Missing frame.env; run make -C shared frame-config-migrate id=${id}`);
+      const environment=frameEnvironment(dirs.tools,id,framesRoot);
+      if(!models) {
+        applyEnvironment(environment);
+        const config=await loadModels();
+        models=config.models;
+        model=config.model ?? model;
+      }
+      p.models=models;
       const frameSettings:FrameSettings=saved ?? {model:typeof model==='function'?model():model};
       const selected=frameSettings.model;
       const selectedModel=models.getModel(selected.provider,selected.modelId);
       if(!selectedModel) throw Error(`${saved ? 'Saved model' : 'Model'} unavailable: ${selected.provider}/${selected.modelId}`);
       p.configuration=frameConfiguration(id,models,frameSettings,environment);
-      p.shellEnv=p.configuration.shellEnv;
       if(!saved) writeFrameSettings(dirs.tools,frameSettings);
-      const boot=existsSync(join(dirs.tools,'BOOT.md')) ? readFileSync(join(dirs.tools,'BOOT.md'),'utf8').trim() : '';
-      p.env = new NodeExecutionEnv({cwd:dirs.tools, shellEnv:p.shellEnv});
+      p.env = new NodeExecutionEnv({cwd:dirs.tools, shellEnv:environment});
       const registry = createRegistry(); registry.install(CodingTools);
-      registry.install(defineExtension({name:'philby', tasks:[Startup], hooks:[frameContext], sections:[
+      registry.install(defineExtension({name:'philby', hooks:[frameContext], sections:[
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
         section('tool-sources', () => p.configuration.sources.length ? `Make sources to read on demand:\n${p.configuration.sources.join('\n')}` : undefined),
@@ -137,9 +129,17 @@ export class Frame {
       p.conversation = await p.harness.root(ctx, {init:(tx,id)=>configure(tx,id,{model:selected,cwd:dirs.tools})});
       await p.conversation.configure({model:selected,thinkingLevel:p.configuration.thinkingLevel},ctx);
       await p.conversation.commit(async tx => { await tx.doc(Memory,p.conversation.id); await tx.doc(PlanMode,p.conversation.id); },ctx);
-      const startup=(await p.harness.inspect(ctx)).tasks.some(t=>t.record.kind==='philby.startup');
-      p.boot=!!boot || startup;
-      if(boot && !startup) await p.conversation.commit(tx=>tx.createTask(Startup,{prompt:boot},{ownership:{kind:'conversation'},background:true}),ctx);
+      const work=await p.harness.inspect(ctx);
+      for(const {record} of work.tasks.filter(task=>task.record.kind==='philby.startup')) {
+        const input=work.submissions.find(item=>item.requestId===`startup:${record.id}` && item.conversationId===record.conversationId);
+        if(input?.status==='queued') await p.harness.abortSubmission(input.id,ctx);
+        if(input?.status==='placed') {
+          const live=await p.harness.snapshot(LiveDoc,input.conversationId,ctx);
+          if(live?.run?.inputs.length===1 && live.run.inputs[0]===input.id) await p.harness.abortTask(live.run.taskId,ctx);
+        }
+        await p.harness.abortTask(record.id,ctx);
+      }
+      for(const name of new Set(environment.PANES?.match(/\S+/g))) await p.operation({op:'pane-start',name,target:name,source:'frame'});
       p.server = await listen(id, c => p.operation(c));
       p.harness.resume();
       return p;
@@ -270,8 +270,7 @@ export class Frame {
             await tx.appendEntry(ResetEntry, this.conversation.id, {head:'self'});
           },ctx);
           this.configuration=configuration;
-          this.shellEnv=configuration.shellEnv;
-          this.env=new NodeExecutionEnv({cwd:paths(this.id).tools,shellEnv:this.shellEnv});
+          this.env=new NodeExecutionEnv({cwd:paths(this.id).tools,shellEnv:configuration.shellEnv});
           return {reset:true};
         });
         this.settingsUpdate=update.catch(()=>{});
@@ -294,15 +293,10 @@ export class Frame {
       finally {
         try { await this.harness?.close(ctx); }
         finally {
-          try {
-            if(this.boot) await promisify(execFile)('make',['--no-print-directory','-C',paths(this.id).tools,'close'],{env:this.shellEnv,timeout:60000});
-          }
+          try { await this.env?.cleanup(ctx); }
           finally {
-            try { await this.env?.cleanup(ctx); }
-            finally {
-              rmSync(paths(this.id).socket,{force:true});
-              this.release();this.onClose?.();
-            }
+            rmSync(paths(this.id).socket,{force:true});
+            this.release();this.onClose?.();
           }
         }
       }
@@ -325,6 +319,8 @@ export async function migrateFrameSettings(id:string) {
       if(!conversation) throw Error(`Frame ${id} has no saved conversation`);
       const saved=await harness.snapshot(AgentDoc,conversation.id,ctx);
       if(!saved?.model) throw Error(`Frame ${id} has no saved model`);
+      const schema=join(directory,'.env.schema');
+      if(!existsSync(schema)) copyFileSync(join(root,'shared','frame','.env.schema'),schema,constants.COPYFILE_EXCL);
       writeFrameSettings(directory,{model:saved.model,...(saved.thinkingLevel===undefined?{}:{thinkingLevel:saved.thinkingLevel})});
       return {id,migrated:true};
     } finally {await harness.close(ctx);}

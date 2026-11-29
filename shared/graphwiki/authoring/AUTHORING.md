@@ -65,7 +65,7 @@ Ordinary Markdown is valid to the engine without properties or citations;
 this frame still records its evidence in the journal at write time. Do not require
 source-page types, duplicate local originals, or artificial documents. Citation
 quality is an editorial responsibility; the engine checks graph structure.
-This frame also runs `make editorial-check` to check the journal-only convention.
+This frame also runs `make editorial-lint` to check the journal-only convention.
 Use the frame publish target; shared publication alone does not apply this policy.
 
 Only this frame writes its graph. Other frames contribute through its input and
@@ -147,7 +147,7 @@ unrelated article content, properties and block IDs. Write a nonempty
 `summary.txt`; publish journal and articles together:
 
 ```sh
-make editorial-check CHANGE=<change>
+make editorial-lint CHANGE=<change>
 make publish CHANGE=<change>
 make lint
 make context PROMPT_FILE=<query-file>
@@ -157,7 +157,7 @@ Before publication, the writing agent reads every changed article, including its
 and description. Check that it explains a useful concept rather than recounting
 a document, dialogue or research process; that its sourcing is in the journal;
 and that uncertainty and meaningful disagreements survive the rewrite.
-`make editorial-check CHANGE=<change>` checks the proposed articles, including
+`make editorial-lint CHANGE=<change>` checks the proposed articles, including
 unchanged pages. It rejects common provenance markers, not every possible form
 of source narration. A pass does not replace this editorial review. See
 `EDITORIAL.md` for the tool interface and limitations. `make publish` runs this
