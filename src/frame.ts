@@ -266,7 +266,7 @@ export class Frame {
             const plan = await tx.doc(PlanMode, this.conversation.id);
             plan.active = false;
             plan.plan = '';
-            configure(tx,this.conversation.id,{model:saved.model,thinkingLevel:configuration.thinkingLevel});
+            await configure(tx,this.conversation.id,{model:saved.model,thinkingLevel:configuration.thinkingLevel});
             await tx.appendEntry(ResetEntry, this.conversation.id, {head:'self'});
           },ctx);
           this.configuration=configuration;

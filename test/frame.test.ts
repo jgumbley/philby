@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext, type AssistantMessage } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
-import { defineTask, InboxDoc, type SubmissionDraft } from '@earendil-works/pi-durable';
+import { AgentDoc, defineTask, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-works/pi-durable';
 const directory=mkdtempSync(join(tmpdir(),'philby-test-'));
 process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'frames');
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
@@ -884,6 +884,24 @@ test('new validates configuration before clearing history or the current environ
     assert.deepEqual(await p.operation({op:'capture',all:true}),before);
     await p.operation({op:'new'});
   }finally{await p.close();}
+});
+test('new waits for the agent settings document before finishing the reset transaction',async t=>{
+  const p=await Frame.open('new-slow-settings',fixture().models,model);
+  const commit=p.conversation.commit.bind(p.conversation);
+  try {
+    t.mock.method(p.conversation,'commit',(change:(tx:Tx)=>Promise<void>,context:typeof ctx)=>commit(async tx=>{
+      const doc=tx.doc;
+      t.mock.method(tx,'doc',async (token:unknown,...args:unknown[])=>{
+        if(token===AgentDoc) await new Promise<void>(resolve=>setImmediate(resolve));
+        return Reflect.apply(doc,tx,[token,...args]);
+      });
+      return change(tx);
+    },context));
+    writeFrameSettings(paths(p.id).tools,{model,thinkingLevel:'high'});
+    await p.operation({op:'new'});
+    assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'high');
+    assert.deepEqual((await p.conversation.context(ctx)).entries.map(entry=>entry.kind),['pi.reset']);
+  } finally {t.mock.restoreAll();await p.close();}
 });
 test('new session starts fresh context while preserving memory and history',async()=>{
   const f=fixture([
