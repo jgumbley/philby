@@ -38,13 +38,13 @@ help:
 	@echo 'full-pi — open the complete native Pi interface using this checkout’s .pi/agent configuration'
 	@echo 'ask reason twitter — fresh independent consultations, no local tools or frame context'
 	@echo 'PROMPT_FILE (absolute or relative to current directory), prompt, or stdin; override *_MODEL'
-	@echo 'Browser: BROWSER=chrome|firefox is required; connect to an existing browser, never launch one'
+	@echo 'Browser: DEFAULT_BROWSER=off|chrome|firefox in the frame .env; BROWSER overrides for one command; connect to an existing browser, never launch one'
 	@echo 'browser-connect / browser-disconnect — open or stop the persistent browser service pane'
 	@echo 'browser-status — check connection; browser-tabs — list page URLs and titles'
 	@echo 'browser-run — Puppeteer async function body from PROMPT_FILE, prompt, or stdin; return a JSON value'
 	@echo 'Scripts receive browser and page; TAB=unique case-insensitive URL/title substring selects page'
 	@echo 'Without TAB, page is undefined; browser is always available'
-	@echo 'BROWSER_ENDPOINT=ws://... or wss://... overrides Chrome channel discovery / Firefox localhost:9222/session'
+	@echo 'BROWSER_ENDPOINT=ws://... or wss://... overrides the local debugging endpoint'
 	@echo 'Calls share the service connection and serialize. Status shows the busy caller and queue. Scripts are never replayed.'
 	@echo 'browser-lint / browser-test — validate shared/browser; setup and examples: shared/browser/README.md'
 	@echo 'ocr INPUT=local.pdf|png|jpg|jpeg [OUTPUT=new.txt] — local English text extraction with Scribe.js'
@@ -66,7 +66,7 @@ help:
 	@echo 'wiki-browse GRAPH_ROOT=path — local read-only terminal browser'
 	@echo 'wiki-journal GRAPH_ROOT=path — immediately append PROMPT_FILE, prompt or stdin to the published daily journal'
 	@echo 'wiki-engine-lint / wiki-test — lint / test the owned Rust source in shared/graphwiki'
-include $(ROOT)/shared/consult.mk $(ROOT)/shared/panes.mk $(ROOT)/shared/search.mk
+include $(ROOT)/shared/consult.mk $(ROOT)/shared/panes.mk $(ROOT)/shared/edit.mk $(ROOT)/shared/search.mk
 .PHONY: wiki-pane
 wiki-pane:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared

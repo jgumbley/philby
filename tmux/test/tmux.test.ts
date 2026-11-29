@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -272,6 +272,56 @@ test('frame selection, tmux inventory, terminal input, multiline input, independ
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);terminal?.stdin?.end();terminal?.kill();rmSync(directory,{recursive:true,force:true});}
 });
 
+test('shared edit opens each document once per frame and preserves unsaved Neovim buffers',async()=>{
+  const file="Annual Review '$(shell echo expanded)'.md";
+  const editorEnv={...env,XDG_CONFIG_HOME:join(directory,'config'),XDG_DATA_HOME:join(directory,'data'),XDG_STATE_HOME:join(directory,'state'),XDG_CACHE_HOME:join(directory,'cache')};
+  const edit=async(id:string,path:string)=>JSON.parse(await run('make',['--no-print-directory','-C',join(env.PHILBY_FRAMES_DIR,id),'-f',join(root,'shared','Makefile'),'edit',`FILE=${path}`],undefined,{...editorEnv,PHILBY_FRAME:id}));
+  const screen=(pane:string)=>tmux('capture-pane','-p','-J','-t',pane);
+  try {
+    for(const id of ['author','reviewer']) {
+      await run('make',[`id=${id}`],undefined,editorEnv);
+      const frame=join(env.PHILBY_FRAMES_DIR,id);
+      for(const folder of ['draft','final']) {
+        mkdirSync(join(frame,folder));
+        writeFileSync(join(frame,folder,file),`${id} ${folder} original\n`);
+      }
+    }
+    const active=()=>tmux('display-message','-p','#{pane_id}');
+    const before=await active();
+    const [first,again]=await Promise.all([edit('author',`draft/${file}`),edit('author',`draft/./${file}`)]);
+    assert.equal(first.pane,again.pane);
+    assert.notEqual(first.started,again.started);
+    await until(async()=>(await screen(first.pane)).includes('author draft original'));
+    await tmux('send-keys','-t',first.pane,'A',' unsaved','Escape');
+    await until(async()=>(await screen(first.pane)).includes('author draft original unsaved'));
+    const source=join(env.PHILBY_FRAMES_DIR,'author','draft',file);
+    assert.equal(readFileSync(source,'utf8'),'author draft original\n');
+    symlinkSync(source,join(env.PHILBY_FRAMES_DIR,'author','alias.md'));
+    assert.equal((await edit('author','alias.md')).pane,first.pane);
+    const other=await edit('author',`final/${file}`);
+    const neighbor=await edit('reviewer',`draft/${file}`);
+    assert.equal(new Set([first.pane,other.pane,neighbor.pane]).size,3);
+    for(const editor of [first,other,neighbor]) {
+      assert.equal(editor.name,file);
+      assert.equal((await tmux('display-message','-p','-t',editor.pane,'#{window_name}')).trimEnd(),file);
+    }
+    const inventory=JSON.parse(await cli('pane-list','author')) as {name:string;file:string}[];
+    assert.deepEqual(inventory.map(item=>item.name),[file,file]);
+    assert.deepEqual(inventory.map(item=>item.file).sort(),[source,join(env.PHILBY_FRAMES_DIR,'author','final',file)].map(path=>realpathSync(path)).sort());
+    await assert.rejects(cli('pane-stop','author',{PANE:file}),/Multiple panes/);
+    await until(async()=>(await screen(other.pane)).includes('author final original') && (await screen(neighbor.pane)).includes('reviewer draft original'));
+    assert.equal(await active(),before);
+    assert.ok((await screen(first.pane)).includes('author draft original unsaved'));
+    await tmux('send-keys','-t',first.pane,':wq','Enter');
+    await until(async()=>readFileSync(source,'utf8')==='author draft original unsaved\n' && (await screen(first.pane)).includes('Press Enter to rerun'));
+    await tmux('send-keys','-t',first.pane,'Enter');
+    await until(async()=>(await screen(first.pane)).includes('author draft original unsaved'));
+  } finally {
+    await make('cleanup').catch(()=>{});
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    rmSync(directory,{recursive:true,force:true});
+  }
+});
 test('frame panes keep operator focus, isolate duplicate names, and retain terminal output across reruns and close',async()=>{
   const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
   const windowNames=async()=>(await tmux('list-windows','-t','philby','-F','#{window_name}')).trim().split('\n');
@@ -449,6 +499,18 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await until(async()=>(await tmux('display-message','-p','-t',failed.pane,'#{pane_dead}')).trim()==='1');
     await confirm(failed.pane,'Kill pane failed?');
     await until(async()=>!(await viewIds()).includes(failed.pane));
+    const browser=async(name:string,command:string[])=>JSON.parse(await run(process.execPath,['--input-type=module','-e',`import {openBrowser} from './dist/tmux/index.js';console.log(JSON.stringify(openBrowser(${JSON.stringify(name)},${JSON.stringify(command)},process.cwd())))`])).pane as string;
+    const chrome=await browser('chrome',['sleep','120']);
+    const firefox=await browser('firefox',['sh','-c','exit 1']);
+    await until(async()=>(await tmux('display-message','-p','-t',firefox,'#{pane_dead}')).trim()==='1');
+    await prompt(firefox,'Kill pane firefox?');
+    await key('\r');
+    assert.ok((await viewIds()).includes(firefox));
+    await confirm(firefox,'Kill pane firefox?');
+    await until(async()=>!(await viewIds()).includes(firefox));
+    assert.ok((await viewIds()).includes(chrome));
+    await confirm(chrome,'Kill pane chrome?');
+    await until(async()=>!(await viewIds()).includes(chrome));
     const orphan=await start('neighbor','orphan');
     const shell=(await tmux('new-window','-dP','-F','#{pane_id}','-t','philby:','-n','shell','sleep','120')).trim();
     const status=JSON.parse(await run('node',['dist/src/cli.js','status','neighbor']));

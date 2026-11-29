@@ -10,7 +10,7 @@ export PROMPT PROMPT_FILE BROWSER BROWSER_ENDPOINT
 override export TAB := $(value TAB)
 .PHONY: help build app-build lint test connect disconnect status tabs run
 help:
-	@echo 'BROWSER=chrome|firefox; attach to your existing browser; no browser is launched'
+	@echo 'DEFAULT_BROWSER=off|chrome|firefox in the frame .env; BROWSER overrides for one command; attach to your existing browser; no browser is launched'
 	@echo 'connect — open a persistent browser service pane; disconnect — stop it, leaving the browser open'
 	@echo 'status — service state, active caller and queue; tabs — list existing page URLs and titles'
 	@echo 'run — async Puppeteer body from PROMPT_FILE, prompt, or stdin; browser and page are available'

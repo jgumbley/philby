@@ -1,6 +1,6 @@
 # Philby development
 
-Follow the [prime directives and Make working convention](FRAME.md). Change Philby only on explicit direction. Leave the reference repository untouched.
+Follow the [prime directives and Make working convention](FRAME.md). Apply KISS to file content. Write only what was requested and omit unrequested caveats, provenance notes and extra sections. Change Philby only on explicit direction. Leave the reference repository untouched.
 
 - Discover capabilities in Makefiles and their delegated scripts. Avoid help targets and copies of command usage or configuration in READMEs and frame notes.
 - Run diagnostics through named Make targets. Preserve prompt-file and stdin support. Surface command failures. Write code without comments.

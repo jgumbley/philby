@@ -63,6 +63,8 @@ test('browser windows share one raw process, retain failures and disconnect duri
     await until(async()=>existsSync(marker));
     const views=JSON.parse(await w.adapter('console.log(JSON.stringify(m.browserViews()))'));
     assert.equal(views.length,1);assert.equal(views[0].name,'chrome');assert.equal(views[0].dead,false);
+    const label=await w.tmux('display-message','-p','-t',views[0].pane,'#{E:window-status-format}');
+    assert.match(label,/fg=#C3A6FF.*🖥️ @browser-chrome/);
     assert.deepEqual(JSON.parse(readFileSync(marker,'utf8')),{pid:views[0].pid,literal});
     assert.equal(existsSync(w.env.PHILBY_FRAMES_DIR),false);
     assert.match(await w.adapter('process.stdout.write(m.listViews())'),/@browser-chrome/);

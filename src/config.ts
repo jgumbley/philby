@@ -50,11 +50,15 @@ export function applyEnvironment(env:NodeJS.ProcessEnv) {
 applyEnvironment(instanceEnvironment);
 
 export function frameEnvironment(directory:string,id:string,framesRoot:string) {
-  const loaded=loadConfiguration([root,directory],invocationEnvironment);
+  const frameInput={...invocationEnvironment};
+  delete frameInput.DEFAULT_BROWSER;
+  const loaded=loadConfiguration([root,directory],frameInput);
   const localKeys=loaded.files.filter(file=>!instance.files.includes(file)).flatMap(file=>Object.keys(parseEnv(readFileSync(file,'utf8'))));
   const reserved=[...new Set(localKeys.filter(key=>key.startsWith('PHILBY_') || key==='PI_CODING_AGENT_DIR' || frameSettingKeys.includes(key)))];
   if(reserved.length) throw Error(`Frame environment contains reserved keys: ${reserved.join(', ')}`);
-  const values:NodeJS.ProcessEnv={...loaded.values,PHILBY_FRAME:id,PHILBY_FRAMES_DIR:framesRoot};
+  const browser=localKeys.includes('DEFAULT_BROWSER') ? loaded.values.DEFAULT_BROWSER ?? 'off' : 'off';
+  if(!['off','chrome','firefox'].includes(browser)) throw Error('DEFAULT_BROWSER must be chrome, firefox or off');
+  const values:NodeJS.ProcessEnv={...loaded.values,DEFAULT_BROWSER:browser,PHILBY_FRAME:id,PHILBY_FRAMES_DIR:framesRoot};
   delete values.id;
   const result=environment(values);
   if(!localKeys.includes('PANES')) delete result.PANES;

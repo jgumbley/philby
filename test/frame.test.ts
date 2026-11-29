@@ -458,7 +458,7 @@ test('reopening with selected sources and memory adds only their current referen
       assert.doesNotMatch(system,/secret-target-body|shared-tool|responsibilities/);
       assert.ok(!system.includes(join(directory,'shared','Makefile')));
     }
-    assert.doesNotMatch(systems[0],/notes|populated memory/);
+    assert.doesNotMatch(systems[0],/<saved-memory>|populated memory/);
     assert.match(systems[1],/populated memory/);
     assert.ok(systems[2].includes(join(directory,'shared','Makefile')));
     assert.ok(!systems[2].includes(file));

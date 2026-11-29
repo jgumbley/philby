@@ -6,8 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
 import { root, framesRoot, runtimeDir, markUsed, paths, validateFrameId } from '../src/store.js';
-import { invocationEnvironment, piAgentDir } from '../src/config.js';
+import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
 import { request, running } from '../src/ipc.js';
+import { confirmClose } from './confirm-close.js';
 import { installKittyNavigation } from './kitty.js';
 import { withTmuxPassthrough } from './kitty-route.js';
 
@@ -119,6 +120,10 @@ export function listViews() {
 export function openShell() {
   tmux(['new-window','-t','philby:','-c',root]);
 }
+export function labelPane(pane:string,label:string) {
+  tmux(['rename-window','-t',pane,'--',label]);
+  tmux(['select-pane','-t',pane,'-T',label]);
+}
 type PaneSource = 'frame' | 'shared';
 function paneName(name:string) {
   if(typeof name!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw Error('Pane name must be 1–64 lowercase letters, digits or hyphens, beginning with a letter or digit');
@@ -209,7 +214,21 @@ function removePane(pane:string) {
 export function closeFramePanes(id:string) {
   for(const view of listFramePanes(id)) removePane(view.pane);
 }
-export async function closeView(id:string,pane:string,kind:'frame'|'pane') {
+export async function confirmCloseView(pane:string) {
+  const row=paneList('#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}')
+    .split('\n').map(line=>line.split('\t')).find(([session,target])=>session==='philby' && target===pane);
+  if(!row) return;
+  const [,,browser,pid,id,agent,view]=row;
+  if(browser==='chrome' || browser==='firefox') {
+    if(await confirmClose('pane',browser)) closeBrowserPane(browser,pane,Number(pid));
+    return;
+  }
+  if(pane!==agent && pane!==view) return;
+  const kind=pane===agent?'frame':'pane';
+  const label=kind==='frame'?id:tmux(['display-message','-p','-t',pane,'#{window_name}']).stdout.trimEnd();
+  if(await confirmClose(kind,label)) await closeView(id,pane,kind);
+}
+async function closeView(id:string,pane:string,kind:'frame'|'pane') {
   validateFrameId(id);
   if(!/^%\d+$/.test(pane)) throw Error('Expected a tmux pane ID');
   const mutex=openingLock();
@@ -231,6 +250,9 @@ export async function closeView(id:string,pane:string,kind:'frame'|'pane') {
     await closing;
     removePane(pane);
   }
+}
+export function defaultBrowser(id:string) {
+  return frameEnvironment(paths(id).tools,id,framesRoot).DEFAULT_BROWSER;
 }
 export function browserViews():BrowserView[] {
   return paneList('#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}').trim().split('\n').flatMap(line=>{
@@ -265,7 +287,8 @@ export function openBrowser(name:BrowserName,command:string[],cwd:string):{pane:
       pane=tmux(has?['new-window','-d','-P','-F','#{pane_id}','-t','philby:','-n',title,'-c',cwd,...command]:['new-session','-d','-P','-F','#{pane_id}','-s','philby','-n',title,'-c',cwd,...command]).stdout.trim();
       tmux(['set-option','-p','-t',pane,'@philby_browser',name]);
     }
-    tmux(['select-pane','-t',pane,'-T',title]);
+    tmux(['set-option','-w','-t',pane,'@philby_pane',name,';',
+      'select-pane','-t',pane,'-T',title]);
     installControls();
     tmux(['select-window','-t',pane]);
     tmux(['select-pane','-t',pane]);

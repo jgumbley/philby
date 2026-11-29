@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { root, framesRoot, validateFrameId, locked, lock, paths, lastUsed } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
@@ -12,6 +12,8 @@ import { recordSearch } from './search-record.js';
 import { Frame, capture, ctx, migrateFrameSettings } from './frame.js';
 import { selectFrame, startTui } from './tui.js';
 import { openFrame, openSelector, listViews, openShell, closeBrowsers, stopServer, installCloseBinding } from '../tmux/index.js';
+import type { listFramePanes } from '../tmux/index.js';
+import { editorDocument } from '../tmux/pane-run.js';
 import { Harness, createRegistry } from '@earendil-works/pi-durable';
 import { createModels } from '@earendil-works/pi-ai';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
@@ -126,7 +128,18 @@ async function main() {
   }
   const op:Record<string,unknown>={op:command==='new-session'?'new':command};
   if(command==='pane-start') Object.assign(op,{name:process.env.PANE,target:process.env.TARGET,source:process.env.PANE_SOURCE || 'frame'});
-  if(command==='pane-stop') op.name=process.env.PANE;
+  if(command==='pane-list' || command==='pane-stop') {
+    const panes:ReturnType<typeof listFramePanes>=await request(id,{op:'pane-list'});
+    const display=panes.map(pane=>{
+      const file=editorDocument(pane.source,pane.target);
+      return file?{...pane,name:basename(file),target:'edit',file}:pane;
+    });
+    if(command==='pane-list') {console.log(JSON.stringify(display,null,2));return;}
+    const selector=process.env.PANE;
+    const matches=panes.filter((pane,index)=>display[index].name===selector || pane.pane===selector);
+    if(matches.length>1) throw Error('Multiple panes have that name. Supply PANE=<pane ID> from pane-list.');
+    op.name=matches[0]?.name ?? selector;
+  }
   if(command==='thinking') {
     if(!process.env.LEVEL) throw Error('Supply LEVEL=off|minimal|low|medium|high|xhigh|max|default');
     op.level=process.env.LEVEL==='default'?null:process.env.LEVEL;

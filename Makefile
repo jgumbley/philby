@@ -53,11 +53,6 @@ test: lint build
 	@$(MAKE) --no-print-directory -C shared/google-workspace test
 	@$(MAKE) --no-print-directory -C shared/graphwiki test
 	$(success)
-help:
-	@echo 'deps-update — refresh the npm lockfile for package.json, then install the locked dependencies'
-	@echo 'Navigation: Ctrl-End / Ctrl-Home; macOS Kitty: Cmd-Option-Right / Cmd-Option-Left (requires allow_remote_control yes)'
-	@echo 'digest — print existing Git-tracked files; ingest — copy that digest to the macOS or Linux clipboard'
-	@echo 'quit — close all Philby frames after y/n confirmation; /quit works inside any agent frame'
 digest:
 	@set -eu -o pipefail; git ls-files -z --deduplicate | LC_ALL=C sort -z | while IFS= read -r -d '' file; do [ -e "$$file" ] || continue; printf '\n--- %s ---\n' "$$file"; cat -- "$$file"; done
 	$(success)

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,7 +85,8 @@ for (const browser of ['chrome', 'firefox'] as const) {
 
       const env: NodeJS.ProcessEnv = {
         ...process.env,
-        BROWSER: browser,
+        BROWSER: undefined,
+        DEFAULT_BROWSER: 'firefox',
         BROWSER_ENDPOINT: endpoint,
         TMPDIR: directory,
         PHILBY_FRAMES_DIR: join(directory, 'frames'),
@@ -144,6 +145,15 @@ for (const browser of ['chrome', 'firefox'] as const) {
         catch { return true; }
       });
 
+      const frame = join(env.PHILBY_FRAMES_DIR!, env.PHILBY_FRAME!);
+      mkdirSync(frame, {recursive: true});
+      writeFileSync(join(frame, '.env.schema'), readFileSync(join(root, 'shared/frame/.env.schema')));
+      await assert.rejects(make('connect'), /default browser is off/i);
+      writeFileSync(join(frame, '.env'), 'DEFAULT_BROWSER=off\n');
+      await assert.rejects(make('connect'), /default browser is off/i);
+      writeFileSync(join(frame, '.env'), 'DEFAULT_BROWSER=safari\n');
+      await assert.rejects(make('connect'), /DEFAULT_BROWSER/);
+      writeFileSync(join(frame, '.env'), `DEFAULT_BROWSER=${browser}\n`);
       await assert.rejects(run('return 1;'), /connect|not running|not started|unavailable|ENOENT/i);
       const started = await Promise.all([connect(), connect(), connect()]);
       assert.equal(new Set(started.map(service => service.pid)).size, 1);
@@ -188,7 +198,7 @@ for (const browser of ['chrome', 'firefox'] as const) {
         await assert.rejects(make('run', {}, 'return ('), /SyntaxError|Unexpected token|Unexpected end/i);
         await assert.rejects(make('run', {}, '  '), /script|prompt|nonempty|required/i);
         await assert.rejects(make('run', { PROMPT_FILE: join(directory, 'missing-script.js'), PROMPT: body }), /ENOENT/);
-        await assert.rejects(make('status', { BROWSER: '' }), /BROWSER/);
+        await assert.rejects(make('status', { BROWSER: 'safari' }), /BROWSER/);
       });
 
       if (browser === 'chrome') await t.test('rejects an endpoint for the wrong browser', async () => {

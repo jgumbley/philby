@@ -13,6 +13,7 @@ type Name = 'chrome' | 'firefox';
 type View = {name: Name; pane: string; pid: number; dead: boolean};
 type Runtime = {
   root: string; framesRoot: string; runtimeDir: string;
+  defaultBrowser(id: string): string | undefined;
   openBrowser(name: Name, command: string[], cwd: string): {pane: string; started: boolean};
   browserViews(): View[];
   browserSocket(name: Name): string;
@@ -40,9 +41,9 @@ function script() {
   return source;
 }
 
-function endpoint(name: Name) {
-  const value = process.env.BROWSER_ENDPOINT || (name === 'firefox' ? 'ws://127.0.0.1:9222/session' : undefined);
-  if (value && !['ws:', 'wss:'].includes(new URL(value).protocol)) throw Error('BROWSER_ENDPOINT must be a WebSocket URL');
+function endpoint(name: Name, override?: string) {
+  const value = override || (name === 'firefox' ? 'ws://127.0.0.1:9222/session' : 'ws://127.0.0.1:9222/devtools/browser');
+  if (!['ws:', 'wss:'].includes(new URL(value).protocol)) throw Error('BROWSER_ENDPOINT must be a WebSocket URL');
   return value;
 }
 
@@ -82,8 +83,7 @@ function firefoxTransport(url: string, disconnected: () => void): Promise<Connec
   });
 }
 
-async function serve(runtime: Runtime, name: Name, path: string) {
-  const selectedEndpoint = endpoint(name);
+async function serve(runtime: Runtime, name: Name, path: string, selectedEndpoint: string) {
   const database = lock(name);
   let browser: Browser | undefined;
   let version: string | undefined;
@@ -284,9 +284,9 @@ async function serve(runtime: Runtime, name: Name, path: string) {
   publish();
   try {
     const lost = () => { if (!closing) void shutdown(Error('Browser connection lost; reconnect explicitly and inspect the page before retrying')); };
-    const transport = name === 'firefox' ? await firefoxTransport(selectedEndpoint!, lost) : undefined;
+    const transport = name === 'firefox' ? await firefoxTransport(selectedEndpoint, lost) : undefined;
     const connected = await puppeteer.connect({
-      ...(transport ? {transport} : selectedEndpoint ? {browserWSEndpoint: selectedEndpoint} : {channel: 'chrome'}),
+      ...(transport ? {transport} : {browserWSEndpoint: selectedEndpoint}),
       protocol: name === 'firefox' ? 'webDriverBiDi' : 'cdp',
       ...(name === 'firefox' ? {capabilities: {alwaysMatch: {browserName: 'firefox'}}} : {}),
       defaultViewport: null,
@@ -363,22 +363,24 @@ async function call(runtime: Runtime, name: Name, path: string, request: Request
 async function main() {
   const action = process.argv[2];
   if (!['connect', 'disconnect', 'status', 'tabs', 'run', 'serve'].includes(action)) throw Error('Expected connect, disconnect, status, tabs, or run');
-  const name = process.env.BROWSER;
-  if (name !== 'chrome' && name !== 'firefox') throw Error('Supply BROWSER=chrome or BROWSER=firefox');
+  const {BROWSER: requested, PHILBY_FRAME: frame, BROWSER_ENDPOINT: override, TAB: tab} = process.env;
   const source = action === 'run' ? script() : undefined;
-  const selectedEndpoint = endpoint(name);
   const runtime = await import(pathToFileURL(join(moduleRoot, 'dist', 'tmux', 'index.js')).href) as Runtime;
+  const name = requested || (frame ? runtime.defaultBrowser(frame) : 'off');
+  if (name === 'off') throw Error('Default browser is off. Set DEFAULT_BROWSER in the frame’s .env or supply BROWSER=chrome or BROWSER=firefox.');
+  if (name !== 'chrome' && name !== 'firefox') throw Error('Supply BROWSER=chrome or BROWSER=firefox');
+  const selectedEndpoint = endpoint(name, override);
   const path = runtime.browserSocket(name);
-  if (action === 'serve') { await serve(runtime, name, path); return; }
+  if (action === 'serve') { await serve(runtime, name, path, selectedEndpoint); return; }
   const request: Request = {
-    op: action, id: randomUUID(), source, tab: process.env.TAB, cwd: process.cwd(),
-    caller: process.env.PHILBY_FRAME || 'shell', clientPid: process.pid, endpoint: process.env.BROWSER_ENDPOINT || undefined,
+    op: action, id: randomUUID(), source, tab, cwd: process.cwd(),
+    caller: frame || 'shell', clientPid: process.pid, endpoint: override || undefined,
   };
   let result: unknown;
   if (action === 'connect') {
     const env = [
       `PHILBY_ROOT=${runtime.root}`, `PHILBY_FRAMES_DIR=${runtime.framesRoot}`, `TMPDIR=${tmpdir()}`,
-      `BROWSER=${name}`, `BROWSER_ENDPOINT=${selectedEndpoint || ''}`,
+      `BROWSER=${name}`, `BROWSER_ENDPOINT=${selectedEndpoint}`,
       ...(process.env.PHILBY_TMUX_SOCKET ? [`PHILBY_TMUX_SOCKET=${process.env.PHILBY_TMUX_SOCKET}`] : []),
     ];
     const opened = runtime.openBrowser(name, ['env', ...env, process.execPath, '--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), 'serve'], runtime.root);

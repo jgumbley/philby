@@ -6,7 +6,7 @@ Use Node 22.19 or newer and install the repository dependencies with `make deps`
 
 ## Prepare the browser
 
-For Chrome 144 or newer, open `chrome://inspect/#remote-debugging` in the profile you want to control and enable remote debugging. Accept Chrome's connection prompt when `browser-connect` starts the service. Subsequent commands reuse that approved connection. `BROWSER=chrome` discovers the running stable Chrome channel using Puppeteer's currently experimental `channel` connection option. See [Chrome's remote debugging documentation](https://developer.chrome.com/docs/devtools/agents/get-started/configuration).
+For Chrome 144 or newer, open `chrome://inspect/#remote-debugging` in the profile you want to control and enable remote debugging. Accept Chrome's connection prompt when `browser-connect` starts the service. Subsequent commands reuse that approved connection. The default connection uses `ws://127.0.0.1:9222/devtools/browser`. If Chrome shows a different port, use that port in `BROWSER_ENDPOINT`. See [Chrome's remote debugging documentation](https://developer.chrome.com/docs/devtools/agents/get-started/configuration).
 
 For Firefox, quit it normally, then start the same application and normal profile with `--remote-debugging-port 9222`. On macOS the executable is `/Applications/Firefox.app/Contents/MacOS/firefox`; on Linux it is normally `firefox` on `PATH`. Passing the flag to an already-running Firefox does not enable remote control. Firefox's startup preferences determine whether existing tabs are restored. See [Firefox's BiDi connection documentation](https://developer.mozilla.org/en-US/docs/Web/WebDriver/How_to/Create_BiDi_connection).
 
@@ -22,7 +22,7 @@ For Firefox, quit it normally, then start the same application and normal profil
 | `browser-tabs` | List open page URLs and titles |
 | `browser-run` | Execute an async function body with Puppeteer's `browser` and optional `page` objects |
 
-Every command requires `BROWSER=chrome` or `BROWSER=firefox`. Connect explicitly before using `browser-tabs` or `browser-run`; neither starts or restarts a service. For `browser-run`, optional `TAB` selects exactly one page by a case-insensitive substring of its URL or title. Missing or ambiguous matches fail. Without `TAB`, `page` is undefined and `browser` is available for operations such as opening a new page.
+The frame’s `.env` selects its default with `DEFAULT_BROWSER=chrome`, `firefox`, or `off`. The default is `off`. A command can explicitly select `BROWSER=chrome` or `BROWSER=firefox`. Connect explicitly before using `browser-tabs` or `browser-run`; neither starts or restarts a service. For `browser-run`, optional `TAB` selects exactly one page by a case-insensitive substring of its URL or title. Missing or ambiguous matches fail. Without `TAB`, `page` is undefined and `browser` is available for operations such as opening a new page.
 
 The script body comes from `PROMPT_FILE`, then `prompt`/`PROMPT`, then stdin. Use `await` directly and `return` a JSON-serializable result; no returned value prints `null`. This is local Node.js code using the standard [Puppeteer API](https://pptr.dev/api), not a JavaScript expression evaluated in a web page. Use `page.evaluate()` when code should execute inside the page.
 
