@@ -186,7 +186,7 @@ export class Frame {
       case 'pane-list': return listFramePanes(this.id);
       case 'pane-stop': {
         if(typeof c.name!=='string') throw Error('Supply PANE=<name>');
-        stopPane(this.id,c.name);
+        await stopPane(this.id,c.name);
         return {stopped:true};
       }
       case 'model': {
@@ -288,7 +288,7 @@ export class Frame {
       this.server?.close();
       try {
         await this.admissions;
-        if(this.hasLaunchedPanes) closeFramePanes(this.id);
+        if(this.hasLaunchedPanes) await closeFramePanes(this.id);
       }
       finally {
         try { await this.harness?.close(ctx); }

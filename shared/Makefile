@@ -38,6 +38,7 @@ help:
 	@echo 'full-pi — open the complete native Pi interface using this checkout’s .pi/agent configuration'
 	@echo 'ask reason twitter — fresh independent consultations, no local tools or frame context'
 	@echo 'PROMPT_FILE (absolute or relative to current directory), prompt, or stdin; override *_MODEL'
+	@echo 'transcribe — record the microphone to transcripts/ in the current frame (Apple Silicon, macOS 26+); close the pane to finish'
 	@echo 'Browser: DEFAULT_BROWSER=off|chrome|firefox in the frame .env; BROWSER overrides for one command; connect to an existing browser, never launch one'
 	@echo 'browser-connect / browser-disconnect — open or stop the persistent browser service pane'
 	@echo 'browser-status — check connection; browser-tabs — list page URLs and titles'
@@ -101,3 +102,10 @@ config-lint:
 frame-config-lint frame-config-migrate:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/cli.js" $(@:frame-config-migrate=config-migrate)
+
+.PHONY: transcribe transcribe-record
+transcribe:
+	@$(MAKE) --no-print-directory -s -C "$(ROOT)/shared/transcribe" build
+	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/Makefile" pane-start PANE=transcribe TARGET=transcribe-record PANE_SOURCE=shared
+transcribe-record:
+	@exec "$(ROOT)/dist/transcribe"

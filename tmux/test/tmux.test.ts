@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -709,4 +709,42 @@ test('new context clears the terminal while preserving frame state and inspectab
     await tmux('send-keys','-t',chooser,'Escape');
     await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='sessions');
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+});
+
+test('transcription pane is unique to its frame and flushes on pane and frame close',async()=>{
+  const sandbox=mkdtempSync(join(tmpdir(),'philby-transcript-'));
+  const fixtureRoot=join(sandbox,'root'),shared=join(fixtureRoot,'shared'),dist=join(fixtureRoot,'dist');
+  const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
+  const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
+  const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
+  const file=join(frameEnv.PHILBY_FRAMES_DIR,'scribe','transcript.txt');
+  mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(dist);
+  for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe')) {
+    if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
+    else symlinkSync(join(root,'shared',entry),join(shared,entry));
+  }
+  for(const entry of ['tmux','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
+  symlinkSync(join(root,'dist','src'),join(dist,'src'));
+  writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
+  writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
+  writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
+  const start=async()=>JSON.parse(await command('-C',shared,'transcribe','id=scribe'));
+  try {
+    await agent('open');
+    const first=await start();
+    await until(async()=>existsSync(file));
+    assert.deepEqual([first.started,(await start()).started],[true,false]);
+    await command('-C',shared,'pane-stop','PANE=transcribe','id=scribe');
+    assert.equal(readFileSync(file,'utf8'),'ready\nfinal\n');
+    assert.deepEqual(JSON.parse(await agent('pane-list')),[]);
+    const second=await start();
+    assert.notEqual(second.pane,first.pane);
+    await until(async()=>readFileSync(file,'utf8').endsWith('ready\n'));
+    await agent('close');
+    assert.equal(readFileSync(file,'utf8'),'ready\nfinal\nready\nfinal\n');
+  } finally {
+    await agent('cleanup').catch(()=>{});
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    rmSync(sandbox,{recursive:true,force:true});
+  }
 });

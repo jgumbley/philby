@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.philby.transcribe</string>
+<key>CFBundleName</key><string>Philby Transcription</string>
+<key>NSMicrophoneUsageDescription</key><string>Transcribe microphone audio into a text file in this Philby frame.</string>
+</dict></plist>

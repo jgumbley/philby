@@ -25,6 +25,10 @@ export async function runPane(id:string,name:string,target:string,source:string,
         });
         command.once('exit',(code,signal)=>resolve(signal?`signal ${signal}`:`exit code ${code}`));
       });
+      if(source==='shared' && target==='transcribe-record') {
+        if(result!=='exit code 0') throw Error(`Recorder finished (${result})`);
+        return;
+      }
       const input=createInterface({input:process.stdin,output:process.stdout});
       try {await input.question(`\n${label} finished (${result}). Press Enter to rerun. `);}
       finally {input.close();}

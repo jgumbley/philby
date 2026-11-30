@@ -79,7 +79,7 @@ export async function openFrame(id:string) {
     const existing=ownerWindow(id);
     if(current) {if(!existing) throw Error(`${id} is running without a tmux view`); target=existing;}
     else {
-      closeFramePanes(id);
+      await closeFramePanes(id);
       if(existing) tmux(['kill-window','-t',existing],true);
       const command=launch('serve',id);
       const has=tmux(['has-session','-t','philby'],true).status===0;
@@ -201,18 +201,39 @@ export function startPane(id:string,name:string,target:string,source:PaneSource=
   }
   return {name,pane,log,started:true};
 }
-export function stopPane(id:string,name:string) {
+export async function stopPane(id:string,name:string) {
   paneName(name);
   const view=listFramePanes(id).find(view=>view.name===name);
   if(!view) throw Error(`Frame ${id} has no pane named ${name}`);
-  removePane(view.pane);
+  await closeProcessPane(view);
 }
 function removePane(pane:string) {
   const result=tmux(['kill-pane','-t',pane],true);
   if(result.status!==0 && paneList('#{pane_id}').split('\n').includes(pane)) throw Error(result.stderr);
 }
-export function closeFramePanes(id:string) {
-  for(const view of listFramePanes(id)) removePane(view.pane);
+async function closeProcessPane(view:ReturnType<typeof listFramePanes>[number]) {
+  if(view.source==='shared' && view.target==='transcribe-record') {
+    const state=()=>paneList('#{pane_id} #{pane_dead}').split('\n').find(row=>row.startsWith(view.pane+' '));
+    if(state()===view.pane+' 0') {
+      const sent=tmux(['send-keys','-t',view.pane,'Enter'],true);
+      if(sent.status!==0 && state()) throw Error(sent.stderr);
+      const deadline=Date.now()+10000;
+      while(state()===view.pane+' 0') {
+        if(Date.now()>=deadline) {
+          removePane(view.pane);
+          throw Error('Recorder timed out finalizing; the last phrase may be incomplete');
+        }
+        await sleep(50);
+      }
+      if(state()) throw Error('Recorder failed to finalize; inspect its pane log: '+view.log);
+      return;
+    }
+  }
+  removePane(view.pane);
+}
+export async function closeFramePanes(id:string) {
+  const results=await Promise.allSettled(listFramePanes(id).map(closeProcessPane));
+  for(const result of results) if(result.status==='rejected') throw result.reason;
 }
 export async function confirmCloseView(pane:string) {
   const row=paneList('#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}')
@@ -242,8 +263,13 @@ async function closeView(id:string,pane:string,kind:'frame'|'pane') {
     if(kind==='frame' && dead==='0' && await running(id)) {
       closing=request(id,{op:'close',pane});
     } else {
-      if(kind==='frame') closeFramePanes(id);
-      removePane(pane);
+      if(kind==='frame') {
+        await closeFramePanes(id);
+        removePane(pane);
+      } else {
+        const owned=listFramePanes(id).find(view=>view.pane===pane);
+        if(owned) await closeProcessPane(owned);
+      }
     }
   } finally {mutex.close();}
   if(closing) {
