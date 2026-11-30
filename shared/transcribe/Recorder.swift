@@ -7,31 +7,6 @@ struct RecorderError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-struct Transcript {
-    let file: FileHandle
-    let path: String
-
-    init() throws {
-        let directory = "transcripts"
-        guard mkdir(directory, 0o700) == 0 || errno == EEXIST else { throw POSIXError(.init(rawValue: errno)!) }
-        let parent = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        guard parent >= 0 else { throw POSIXError(.init(rawValue: errno)!) }
-        defer { Darwin.close(parent) }
-        let stamp = Date.ISO8601FormatStyle().format(.now).replacingOccurrences(of: ":", with: "")
-        let name = "\(stamp)-\(UUID().uuidString.prefix(8)).txt"
-        let fd = openat(parent, name, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno)!) }
-        file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        path = directory + "/" + name
-    }
-
-    func show(_ text: String, final: Bool) throws {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if final && !line.isEmpty { try file.write(contentsOf: Data((line + "\n").utf8)) }
-        print("\r\u{1B}[2K" + line, terminator: final ? "\n" : "")
-    }
-}
-
 @main @MainActor
 final class Recorder {
     private var stopMicrophone: (() -> Void)?
@@ -43,6 +18,7 @@ final class Recorder {
     }
 
     static func main() async {
+        setlocale(LC_CTYPE, "")
         setbuf(stdout, nil)
         signal(SIGPIPE, SIG_IGN)
         let recorder = Recorder()
