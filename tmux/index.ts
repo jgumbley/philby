@@ -120,9 +120,10 @@ export function listViews() {
 export function openShell() {
   tmux(['new-window','-t','philby:','-c',root]);
 }
-export function labelPane(pane:string,label:string) {
-  tmux(['rename-window','-t',pane,'--',label]);
-  tmux(['select-pane','-t',pane,'-T',label]);
+export function showEditorPane(pane:string,label:string) {
+  tmux(['rename-window','-t',pane,'--',label,';',
+    'select-pane','-t',pane,'-T',label,';',
+    'select-window','-t',pane,';','select-pane','-t',pane]);
 }
 type PaneSource = 'frame' | 'shared';
 function paneName(name:string) {

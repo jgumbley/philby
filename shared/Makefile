@@ -68,6 +68,15 @@ help:
 	@echo 'wiki-journal GRAPH_ROOT=path — immediately append PROMPT_FILE, prompt or stdin to the published daily journal'
 	@echo 'wiki-engine-lint / wiki-test — lint / test the owned Rust source in shared/graphwiki'
 include $(ROOT)/shared/consult.mk $(ROOT)/shared/panes.mk $(ROOT)/shared/edit.mk $(ROOT)/shared/search.mk
+override FILE := $(value FILE)
+export FILE
+.PHONY: edit
+edit: override MAKEOVERRIDES :=
+edit:
+	@test -n "$$FILE" || { echo 'Supply FILE=<path> to open an edit pane' >&2; exit 1; }
+	@unset FILE; $(MAKE) --no-print-directory -s -C "$(ROOT)" build
+	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/edit.js"
+
 .PHONY: wiki-pane
 wiki-pane:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared

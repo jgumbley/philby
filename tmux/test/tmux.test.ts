@@ -286,10 +286,11 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
         writeFileSync(join(frame,folder,file),`${id} ${folder} original\n`);
       }
     }
-    const active=()=>tmux('display-message','-p','#{pane_id}');
-    const before=await active();
+    const active=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
+    await assert.rejects(make('-C','shared','edit-file-'+Buffer.from(file).toString('base64url')),/shared edit target with FILE=<path>/);
     const [first,again]=await Promise.all([edit('author',`draft/${file}`),edit('author',`draft/./${file}`)]);
     assert.equal(first.pane,again.pane);
+    assert.equal(await active(),first.pane);
     assert.notEqual(first.started,again.started);
     await until(async()=>(await screen(first.pane)).includes('author draft original'));
     await tmux('send-keys','-t',first.pane,'A',' unsaved','Escape');
@@ -297,7 +298,9 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     const source=join(env.PHILBY_FRAMES_DIR,'author','draft',file);
     assert.equal(readFileSync(source,'utf8'),'author draft original\n');
     symlinkSync(source,join(env.PHILBY_FRAMES_DIR,'author','alias.md'));
+    await tmux('select-window','-t','philby:author');
     assert.equal((await edit('author','alias.md')).pane,first.pane);
+    assert.equal(await active(),first.pane);
     const other=await edit('author',`final/${file}`);
     const neighbor=await edit('reviewer',`draft/${file}`);
     assert.equal(new Set([first.pane,other.pane,neighbor.pane]).size,3);
@@ -310,7 +313,7 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     assert.deepEqual(inventory.map(item=>item.file).sort(),[source,join(env.PHILBY_FRAMES_DIR,'author','final',file)].map(path=>realpathSync(path)).sort());
     await assert.rejects(cli('pane-stop','author',{PANE:file}),/Multiple panes/);
     await until(async()=>(await screen(other.pane)).includes('author final original') && (await screen(neighbor.pane)).includes('reviewer draft original'));
-    assert.equal(await active(),before);
+    assert.equal(await active(),neighbor.pane);
     assert.ok((await screen(first.pane)).includes('author draft original unsaved'));
     await tmux('send-keys','-t',first.pane,':wq','Enter');
     await until(async()=>readFileSync(source,'utf8')==='author draft original unsaved\n' && (await screen(first.pane)).includes('Press Enter to rerun'));
