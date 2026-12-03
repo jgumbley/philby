@@ -115,6 +115,26 @@ test('configured panes use their frame environment and return only when the fram
     assert.equal(existsSync(snapshots),false);
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
+test('interactive Make shows philby in the enclosing tmux window until detach',async()=>{
+  const outerSocket=`${socket}-outer`;
+  const outer=(...args:string[])=>run('tmux',['-L',outerSocket,...args]);
+  try {
+    const pane=(await run('tmux',['-L',outerSocket,'-f','/dev/null','new-session','-dP','-F','#{pane_id}','-c',root,'/bin/sh'],undefined,{...env,TMUX:'',KITTY_WINDOW_ID:'',PHILBY_DETACHED:''})).trim();
+    await outer('set-option','-w','-t',pane,'automatic-rename-format','outer-shell');
+    const name=()=>outer('display-message','-p','-t',pane,'#{window_name}');
+    await until(async()=>(await name()).trim()==='outer-shell');
+    await outer('send-keys','-t',pane,'make','Enter');
+    await until(async()=>(await name()).trim()==='philby');
+    assert.equal((await tmux('display-message','-p','-t','philby:','#{window_name}')).trim(),'+');
+    await tmux('detach-client','-s','philby');
+    await until(async()=>(await name()).trim()==='outer-shell');
+  } finally {
+    await make('cleanup').catch(()=>{});
+    spawnSync('tmux',['-L',outerSocket,'kill-server']);
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    rmSync(directory,{recursive:true,force:true});
+  }
+});
 test('bare Make starts one selector without creating a frame and creates the first named frame on request',async()=>{
   const frameNames=()=>existsSync(env.PHILBY_FRAMES_DIR)?readdirSync(env.PHILBY_FRAMES_DIR):[];
   try {

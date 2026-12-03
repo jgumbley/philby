@@ -1,6 +1,6 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -60,6 +60,13 @@ function openingLock() {
   const mutex=new DatabaseSync(join(runtimeDir,'open.sqlite'));mutex.exec('PRAGMA busy_timeout=15000; BEGIN EXCLUSIVE');
   return mutex;
 }
+function nameOuterWindow(pane:string) {
+  const option=(command:string,flags:string,...values:string[])=>
+    execFileSync('tmux',[command,flags,'-t',pane,'automatic-rename-format',...values],{encoding:'utf8'});
+  const previous=option('show-options','-wqv');
+  option('set-option','-w','philby');
+  return ()=>previous ? option('set-option','-w',previous.slice(0,-1)) : option('set-option','-wu');
+}
 async function attach(id:string) {
   if(process.stdin.isTTY && process.env.PHILBY_DETACHED!=='1') {
     if(process.env.TMUX?.split(',')[0]===tmux(['display-message','-p','#{socket_path}']).stdout.trim()) return;
@@ -67,8 +74,12 @@ async function attach(id:string) {
       if(!process.stdout.isTTY) throw Error('Kitty navigation requires terminal output; stdout is redirected');
       await withTmuxPassthrough(depth=>installKittyNavigation(process.stdin,process.stdout,depth));
     }
-    const child=spawn('tmux',['-L',server(),'attach-session','-t','philby'],{stdio:'inherit'});
-    await new Promise<void>((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(Error(`tmux exited ${code}`)));});
+    const pane=process.env.TMUX_PANE;
+    const restore=process.env.TMUX && pane ? nameOuterWindow(pane) : undefined;
+    try {
+      const child=spawn('tmux',['-L',server(),'attach-session','-t','philby'],{stdio:'inherit'});
+      await new Promise<void>((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(Error(`tmux exited ${code}`)));});
+    } finally {restore?.();}
   } else console.log(id);
 }
 export async function openFrame(id:string) {
