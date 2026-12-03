@@ -72,7 +72,7 @@ after(async () => {
 
 test('diagnostics verify the installed generator can serialize without producing a deck', async () => {
   const before = await readdir(directory);
-  const result = success(await invoke({target: 'slides-diagnose'}));
+  const result = success(await invoke({makefile: join(root, 'shared/slides/Makefile'), target: 'diagnose'}));
   assert.ok(result.node);
   assert.ok(result.pptxgenjs);
   assert.equal(result.serialization, 'ok');

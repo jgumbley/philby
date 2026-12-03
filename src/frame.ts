@@ -60,7 +60,8 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
     frameSettings,
     guidance:readFileSync(join(root,'FRAME.md'),'utf8').trim(),
     scope:readFileSync(join(directory,'SCOPE.md'),'utf8').trim(),
-    sources:resolveToolSources(directory,frameSettings.toolSources),
+    sharedMakefile:readFileSync(join(root,'shared','Makefile'),'utf8'),
+    sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==join(root,'shared','Makefile')),
     settings:harnessSettings(),
     thinkingLevel:frameSettings.thinkingLevel ?? modelThinkingLevel(selected) ?? null,
     shellEnv:environment ?? frameEnvironment(directory,id,framesRoot)
@@ -95,7 +96,7 @@ export class Frame {
     try {
       const database=join(dirs.state,'durable.sqlite');
       const saved=readFrameSettings(dirs.tools);
-      if(!saved && existsSync(database)) throw Error(`Missing frame.env; run make -C shared frame-config-migrate id=${id}`);
+      if(!saved && existsSync(database)) throw Error(`Missing frame.env; run make frame-config-migrate id=${id}`);
       const environment=frameEnvironment(dirs.tools,id,framesRoot);
       if(!models) {
         applyEnvironment(environment);
@@ -115,6 +116,7 @@ export class Frame {
       registry.install(defineExtension({name:'philby', hooks:[frameContext], sections:[
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
+        section('shared-makefile', () => p.configuration.sharedMakefile),
         section('tool-sources', () => p.configuration.sources.length ? `Make sources to read on demand:\n${p.configuration.sources.join('\n')}` : undefined),
         section('saved-memory', async (input, context) => {
           if(!p.configuration.frameSettings.memory) return undefined;

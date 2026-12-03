@@ -32,6 +32,11 @@ dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.js
 build: dist/.built
 config-lint: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js config-lint
+.PHONY: provider-models full-pi frame-config-lint frame-config-migrate
+provider-models full-pi: build
+	@node --disable-warning=ExperimentalWarning shared/$@.mjs
+frame-config-lint frame-config-migrate: build
+	@node --disable-warning=ExperimentalWarning dist/src/cli.js $(@:frame-config-migrate=config-migrate)
 run: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js open
 window quit cleanup: build

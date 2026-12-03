@@ -6,7 +6,6 @@ import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
 import { migrateFrames } from './migration.js';
-import { models } from './models.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
 import { Frame, capture, ctx, migrateFrameSettings } from './frame.js';
@@ -81,27 +80,6 @@ async function main() {
     console.log(await recordSearch(directory,query,results));
     return;
   }
-  if(command==='consult') {
-    if(process.env.PHILBY_FRAME) {
-      const frame=validateFrameId(process.env.PHILBY_FRAME);
-      applyEnvironment(frameEnvironment(paths(frame).tools,frame,framesRoot));
-    }
-    const route=process.env.ROUTE || 'ask';
-    if(!['ask','reason','twitter'].includes(route)) throw Error(`Unknown consultation route: ${route}`);
-    const id=process.env[route.toUpperCase()+'_MODEL'];
-    if(!id) throw Error(`Missing ${route.toUpperCase()}_MODEL`);
-    const config=await models(id);
-    const {MemoryStorage}=await import('@earendil-works/pi-durable');
-    const harness=await Harness.open(new MemoryStorage(),{models:config.models,registry:createRegistry()},ctx);
-    try {
-      const conversation=await harness.root(ctx,{agent:{model:config.model}});
-      const result=await (await conversation.submit({type:'input',content:await prompt()},ctx)).wait(ctx);
-      if(result.status!=='done') throw Error(`Consultation failed: ${JSON.stringify(result)}`);
-      const history=await conversation.context(ctx);
-      const answer=history.messages.filter(m=>m.role==='assistant').at(-1);
-      console.log(answer?.content.filter(c=>c.type==='text').map(c=>c.text).join(''));
-    } finally {await harness.close(ctx);}return;
-  }
   const selected=destination || process.env.PHILBY_FRAME;
   if(!selected) throw Error(`Supply id=<frame> for ${command}, or run from a frame`);
   const id=validateFrameId(selected);
@@ -109,7 +87,7 @@ async function main() {
   if(command==='frame-config-lint') {
     frameEnvironment(paths(id).tools,id,framesRoot);
     const settings=readFrameSettings(paths(id).tools);
-    if(!settings) throw Error('Missing frame.env; open a new frame or run make -C shared frame-config-migrate for a saved frame');
+    if(!settings) throw Error('Missing frame.env; open a new frame or run make frame-config-migrate for a saved frame');
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }

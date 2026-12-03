@@ -287,7 +287,7 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
       }
     }
     const active=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
-    await assert.rejects(make('-C','shared','edit-file-'+Buffer.from(file).toString('base64url')),/shared edit target with FILE=<path>/);
+    await assert.rejects(make('-C','shared/panes','edit-file-'+Buffer.from(file).toString('base64url')),/shared edit target with FILE=<path>/);
     const [first,again]=await Promise.all([edit('author',`draft/${file}`),edit('author',`draft/./${file}`)]);
     assert.equal(first.pane,again.pane);
     assert.equal(await active(),first.pane);

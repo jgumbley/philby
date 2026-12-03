@@ -9,7 +9,7 @@ export function editorDocument(source:string,target:string) {
 
 export async function runPane(id:string,name:string,target:string,source:string,onSpawn:()=>void) {
   if(!process.stdin.isTTY || !process.env.TMUX_PANE || process.env.PHILBY_FRAME!==id || !process.env.PHILBY_ROOT) throw Error('Pane requires its owning frame and a tmux terminal');
-  const args=['--no-print-directory',...(source==='shared'?['-f',join(process.env.PHILBY_ROOT,'shared','Makefile')]:[]),'--',target];
+  const args=['--no-print-directory',...(source==='shared'?['-f',join(process.env.PHILBY_ROOT,'shared','panes','Makefile')]:[]),'--',target];
   const file=editorDocument(source,target);
   const label=file?basename(file):`${name}: ${target}`;
   const interrupt=()=>{};

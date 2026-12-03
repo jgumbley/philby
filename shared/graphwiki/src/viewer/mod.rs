@@ -1,13 +1,12 @@
 mod document;
 mod screen;
 
-use std::{fs::OpenOptions, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
     terminal,
 };
-use fs2::FileExt;
 
 use crate::{graph::Graph, publish, Result};
 use document::{Document, Target};
@@ -44,25 +43,10 @@ pub fn run(root: &Path) -> Result<()> {
 }
 
 fn load(root: &Path) -> Result<Graph> {
-    let _lock = lock()?;
     publish::require_complete(root)?;
     let graph = Graph::load(root)?;
     graph.validate()?;
     Ok(graph)
-}
-
-fn lock() -> Result<std::fs::File> {
-    let lock = std::env::var("GRAPHWIKI_LOCK")
-        .map_err(|_| "Use make wiki-browse to supply the graph lock")?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock)
-        .map_err(|e| e.to_string())?;
-    FileExt::lock_shared(&file).map_err(|e| e.to_string())?;
-    Ok(file)
 }
 
 fn next_event() -> std::io::Result<Option<Event>> {

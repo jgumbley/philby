@@ -15,10 +15,10 @@ function fixture(t:TestContext) {
   const two=join(frames,'two');
   for(const path of [root,one,two]) mkdirSync(path,{recursive:true});
   copyFileSync(new URL('../../.env.schema',import.meta.url),join(root,'.env.schema'));
-  writeFileSync(join(root,'.env'),'ASK_MODEL=provider/instance\nSHARED_VALUE=instance\n');
+  writeFileSync(join(root,'.env'),'FIXTURE_MODEL=provider/instance\nSHARED_VALUE=instance\n');
   for(const path of [one,two]) writeFileSync(join(path,'.env.schema'),'# @defaultRequired=true\n# @defaultSensitive=true\n');
-  writeFileSync(join(one,'.env'),'ASK_MODEL=provider/one\nONE_ONLY=private-one\n');
-  writeFileSync(join(two,'.env'),'ASK_MODEL=provider/two\n');
+  writeFileSync(join(one,'.env'),'FIXTURE_MODEL=provider/one\nONE_ONLY=private-one\n');
+  writeFileSync(join(two,'.env'),'FIXTURE_MODEL=provider/two\n');
   const env={PATH:process.env.PATH,PHILBY_ROOT:root,PI_CODING_AGENT_DIR:join(directory,'ambient')};
   return {directory,root,frames,one,two,env};
 }
@@ -40,17 +40,17 @@ function frame(directory:string,name:string,frames:string) {
 test('instance and relocated frame configuration preserve native layering and invocation overrides',t=>{
   const f=fixture(t);
   const instance=result('console.log(JSON.stringify(instanceEnvironment));',f.env);
-  assert.equal(instance.ASK_MODEL,'provider/instance');
+  assert.equal(instance.FIXTURE_MODEL,'provider/instance');
   assert.equal(instance.DEFAULT_MODEL,undefined);
   assert.equal(instance.PI_CODING_AGENT_DIR,join(f.root,'.pi','agent'));
   const resolved=result(frame(f.one,'one',f.frames),f.env);
-  assert.equal(resolved.ASK_MODEL,'provider/one');
+  assert.equal(resolved.FIXTURE_MODEL,'provider/one');
   assert.equal(resolved.SHARED_VALUE,'instance');
   assert.equal(resolved.PHILBY_FRAME,'one');
   assert.equal(resolved.PHILBY_FRAMES_DIR,f.frames);
   assert.equal(resolved.PI_CODING_AGENT_DIR,join(f.root,'.pi','agent'));
-  const override=result(frame(f.one,'one',f.frames),{...f.env,ASK_MODEL:'provider/invocation'});
-  assert.equal(override.ASK_MODEL,'provider/invocation');
+  const override=result(frame(f.one,'one',f.frames),{...f.env,FIXTURE_MODEL:'provider/invocation'});
+  assert.equal(override.FIXTURE_MODEL,'provider/invocation');
 });
 
 test('frame schemas validate inherited requirements and their own stronger overrides together',t=>{
@@ -85,18 +85,18 @@ test('cross-frame launches strip loaded values while preserving actual and chang
   const f=fixture(t);
   const inherited=result(frame(f.one,'one',f.frames),{...f.env,id:'one'});
   assert.equal(inherited.id,undefined);
-  const tool=result('console.log(JSON.stringify({id:process.env.id,launchId:invocationEnvironment.id,frame:process.env.PHILBY_FRAME,launchFrame:invocationEnvironment.PHILBY_FRAME,oneOnly:process.env.ONE_ONLY,model:process.env.ASK_MODEL}));',inherited);
+  const tool=result('console.log(JSON.stringify({id:process.env.id,launchId:invocationEnvironment.id,frame:process.env.PHILBY_FRAME,launchFrame:invocationEnvironment.PHILBY_FRAME,oneOnly:process.env.ONE_ONLY,model:process.env.FIXTURE_MODEL}));',inherited);
   assert.deepEqual(tool,{frame:'one',model:'provider/instance'});
   const second=result(frame(f.two,'two',f.frames),inherited);
   assert.equal(second.id,undefined);
-  assert.equal(second.ASK_MODEL,'provider/two');
+  assert.equal(second.FIXTURE_MODEL,'provider/two');
   assert.equal(second.ONE_ONLY,undefined);
   assert.equal(second.PHILBY_FRAME,'two');
-  const explicit=result(frame(f.one,'one',f.frames),{...f.env,ASK_MODEL:'provider/invocation'});
+  const explicit=result(frame(f.one,'one',f.frames),{...f.env,FIXTURE_MODEL:'provider/invocation'});
   const preserved=result(frame(f.two,'two',f.frames),explicit);
-  assert.equal(preserved.ASK_MODEL,'provider/invocation');
-  const changed=result(frame(f.two,'two',f.frames),{...inherited,ASK_MODEL:'provider/changed'});
-  assert.equal(changed.ASK_MODEL,'provider/changed');
+  assert.equal(preserved.FIXTURE_MODEL,'provider/invocation');
+  const changed=result(frame(f.two,'two',f.frames),{...inherited,FIXTURE_MODEL:'provider/changed'});
+  assert.equal(changed.FIXTURE_MODEL,'provider/changed');
 });
 
 test('running frame tools keep their frame tree when root configuration changes',t=>{

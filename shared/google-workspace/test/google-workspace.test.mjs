@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const makefile = join(root, 'shared', 'Makefile');
+const makefile = join(root, 'shared', 'google-workspace', 'Makefile');
 let directory;
 let bin;
 let sequence = 0;
@@ -21,7 +21,7 @@ async function invoke({target = 'read', cwd = directory, vars = {}, env: supplie
   await writeFile(log, '');
   Object.assign(env, {PATH: `${bin}:${env.PATH}`, GOG_TEST_LOG: log}, supplied);
   if (account !== null) env.GOOGLE_ACCOUNT = account;
-  const args = ['--no-print-directory', '-s', '-f', makefile, `google-workspace-${target}`, ...Object.entries(vars).map(([name, value]) => `${name}=${value}`)];
+  const args = ['--no-print-directory', '-s', '-f', makefile, target, ...Object.entries(vars).map(([name, value]) => `${name}=${value}`)];
   const child = spawn('make', args, {cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe']});
   let stdout = '';
   let stderr = '';

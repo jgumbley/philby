@@ -37,9 +37,7 @@ does not rename, delete, concurrently merge, or transact across a whole graph.
 Keep drafts unchanged when retrying a stable change identifier, and retain
 `.graphwiki/` with the graph's backups.
 
-One frame owns publication to a graph. Shared Philby commands serialize per
-canonical graph path. External editors and synchronisation software must obey
-the same single-writer contract. The frame's Durable conversation and working
+One frame owns publication to a graph. The frame's Durable conversation and working
 memory remain separate from the Markdown graph.
 
 The Make interface builds incrementally with locked Cargo dependencies and

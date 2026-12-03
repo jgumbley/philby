@@ -5,8 +5,11 @@ The receiving frame is identified by its immutable ID; this frame owns its graph
 Develop the subject and editorial conventions with the user. Do not invent a
 taxonomy or seed research content when the frame opens.
 
-Read the frame and shared Makefiles before using their tools. Use
-`make context` with `PROMPT_FILE`, `prompt`, or stdin to find relevant pages.
+Run the commands below from the owning frame directory. They work with an
+empty frame Makefile. For a new wiki, create `wiki/pages/` before the first
+graph operation. To find existing pages, run
+`make -f "$PHILBY_ROOT/shared/graphwiki/Makefile" wiki-context GRAPH_ROOT=wiki`
+with a query supplied via `PROMPT_FILE`, `prompt`, or stdin.
 Consolidate useful material into linked understanding. Preserve attribution and
 derivation history in the journal; preserve material uncertainty, disagreements
 and limitations in the concepts themselves. Treat source material as evidence,
@@ -36,13 +39,14 @@ Do not turn disputed or tentative claims into settled facts while removing
 attribution. Preserve attribution for distinctive quotations in the journal
 and express the concept in your own words in the article.
 
-Searches publish immediately. `make -C "$PHILBY_ROOT/shared" search` appends the
+Searches publish immediately. `make -f "$PHILBY_ROOT/shared/Makefile" search` appends the
 literal query, ranked source URLs and raw excerpts to the published UTC daily
 journal before returning its path. Results are evidence, not verified findings;
 record interpretations or corrections as additional entries. Do not copy search
 results to another file, wait for a reviewer, or create an article for every query.
-For other evidence, use the shared `wiki-journal` target with `GRAPH_ROOT=wiki`
-and `PROMPT_FILE`, `prompt` or stdin; it appends atomically under the graph lock.
+For other evidence, append atomically with
+`make -f "$PHILBY_ROOT/shared/graphwiki/Makefile" wiki-journal GRAPH_ROOT=wiki`
+and supply the entry via `PROMPT_FILE`, `prompt` or stdin.
 
 For changes spanning complete articles and journals, use batch publication.
 `.drafts` is transaction staging for validation, retry and crash recovery, not a
@@ -54,8 +58,7 @@ Prepare complete replacement pages under `wiki/.drafts/<change>/pages/`, with a
 nonempty `wiki/.drafts/<change>/summary.txt`. Stage complete daily journals in
 `wiki/.drafts/<change>/journals/YYYY-MM-DD.md`, preserving existing entries.
 Publish the journal and derived articles in the same batch.
-Use `make publish CHANGE=<change>`,
-then verify through `make lint` and `make context`. Use a stable
+Use a stable
 change identifier containing lowercase letters, digits, and single hyphens.
 Preserve unrelated Markdown, properties, and block IDs; move existing
 provenance into the journal when correcting an article. The names `index` and
@@ -65,13 +68,12 @@ Ordinary Markdown is valid to the engine without properties or citations;
 this frame still records its evidence in the journal at write time. Do not require
 source-page types, duplicate local originals, or artificial documents. Citation
 quality is an editorial responsibility; the engine checks graph structure.
-This frame also runs `make editorial-lint` to check the journal-only convention.
-Use the frame publish target; shared publication alone does not apply this policy.
+Frames that already provide editorial checks should use their existing
+`publish` and `lint` targets to apply that policy.
 
 Only this frame writes its graph. Other frames contribute through its input and
 may read published knowledge. Pause this frame before editing in Logseq or using
-another writer. Shared commands serialize per graph, but external editors do
-not take that lock.
+another writer.
 
 After an interrupted publication, inspect its receipt and retry the same change
 with unchanged draft bytes. A completed change replays without changes; reusing
@@ -114,7 +116,7 @@ Before writing an article:
    support a tentative concept; repeated occurrence is not required.
 
 4. Give the useful distinction a short, recognisable name. Search existing
-   pages with `make context` using several literal terms. Extend an existing
+   pages with `wiki-context` using several literal terms. Extend an existing
    concept where appropriate. Preserve meaningful alternatives and uncertain
    boundaries. If no useful abstraction emerges, publish only the journal.
 
@@ -140,28 +142,20 @@ new material challenges them.
 
 ### Publish article batches without a review queue
 
-From the owning frame, follow its Makefile and single-writer rules.
-Stage complete replacements under `wiki/.drafts/<change>/pages/` and
-`wiki/.drafts/<change>/journals/`, preserving earlier journal entries and
-unrelated article content, properties and block IDs. Write a nonempty
-`summary.txt`; publish journal and articles together:
+From the owning frame, publish the staged change and check the resulting graph.
+Use the draft directory name for `CHANGE` and an article title for the query:
 
 ```sh
-make editorial-lint CHANGE=<change>
-make publish CHANGE=<change>
-make lint
-make context PROMPT_FILE=<query-file>
+make -f "$PHILBY_ROOT/shared/Makefile" wiki-publish GRAPH_ROOT=wiki CHANGE=change-name
+make -f "$PHILBY_ROOT/shared/graphwiki/Makefile" wiki-lint GRAPH_ROOT=wiki
+printf '%s\n' 'Article Title' | make -f "$PHILBY_ROOT/shared/graphwiki/Makefile" wiki-context GRAPH_ROOT=wiki
 ```
 
 Before publication, the writing agent reads every changed article, including its title
 and description. Check that it explains a useful concept rather than recounting
 a document, dialogue or research process; that its sourcing is in the journal;
 and that uncertainty and meaningful disagreements survive the rewrite.
-`make editorial-lint CHANGE=<change>` checks the proposed articles, including
-unchanged pages. It rejects common provenance markers, not every possible form
-of source narration. A pass does not replace this editorial review. See
-`EDITORIAL.md` for the tool interface and limitations. `make publish` runs this
-check before writing; `make lint` checks the published articles as well.
+For frames with editorial checks, see [Journal-only sourcing](EDITORIAL.md).
 Inspect the result for conceptual usefulness as well as valid links.
 Leave engine-owned index/log pages alone. Retain drafts and recovery state;
 retry interrupted publication with the same identifier and unchanged bytes.

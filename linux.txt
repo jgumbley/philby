@@ -16,7 +16,7 @@ Do not record credentials, cookies, private page content or conversation logs.
    make test
 
    Report missing prerequisites and failed targets explicitly. Graphwiki still
-   requires Rust, Cargo and flock; the browser module does not require flock.
+   requires Rust and Cargo.
 
 2. Prepare the regular browsers as documented in shared/browser/README.md.
    Chrome 144+: enable remote debugging in chrome://inspect/#remote-debugging.
@@ -123,7 +123,7 @@ public or disposable fixtures; do not record private document text.
 
    make deps
    make -C shared help
-   make -C shared ocr-diagnose
+   make -C shared/ocr diagnose
    make test
 
    Confirm the diagnostic identifies the platform/runtime, imports the native

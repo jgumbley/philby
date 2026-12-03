@@ -3,10 +3,8 @@
 Generate local PowerPoint presentations with PptxGenJS through Make. Each invocation runs one Node process, executes your slide-building JavaScript, and saves a new `.pptx` file. PowerPoint, a browser and a Google account are not required for generation. Google Slides upload, conversion, comments and editing are outside this tool.
 
 ```sh
-make -C shared slides-diagnose
 make -C shared slides-generate \
   PROMPT_FILE=/absolute/path/deck.js OUTPUT=/absolute/path/deck-v1.pptx
-make -C shared slides-lint slides-test
 ```
 
 The module also exposes the same operations directly:

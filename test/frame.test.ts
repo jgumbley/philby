@@ -15,7 +15,9 @@ process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
 const guidance=readFileSync(new URL('../../FRAME.md',import.meta.url),'utf8').trim();
 writeFileSync(join(directory,'FRAME.md'),guidance);
-cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','frame'),{recursive:true});writeFileSync(join(directory,'shared','Makefile'),'help:\n\t@echo shared-tool\n');
+cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','frame'),{recursive:true});
+const sharedMakefile=readFileSync(new URL('../../shared/Makefile',import.meta.url),'utf8');
+writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
 cpSync(new URL('../../shared/frame.env.schema',import.meta.url),join(directory,'shared','frame.env.schema'));
 const {Frame,Memory,ctx,migrateFrameSettings}=await import('../src/frame.js');
 const {readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
@@ -394,7 +396,7 @@ async function providerRequest(context:TranscriptContext) {
   const tools=payload.tools.map(tool=>tool.function.name).sort();
   return {system,tools};
 }
-test('model-only frames send just the working convention and four native tools while building a local target',async()=>{
+test('model-only frames receive the shared Makefile and four native tools while building a local target',async()=>{
   const requests:Awaited<ReturnType<typeof providerRequest>>[]=[];
   const makefile='verify-local:\n\t@echo verified > result\n';
   const f=fixture([
@@ -419,12 +421,13 @@ test('model-only frames send just the working convention and four native tools w
     const result=await (await p.conversation.submit({type:'input',content:'build a target'},ctx)).wait(ctx);
     assert.equal(result.status,'done',JSON.stringify(result));
     assert.equal(readFileSync(join(tools,'result'),'utf8'),'verified\n');
-    assert.deepEqual(requests,Array(3).fill({system:guidance,tools:['bash','edit','read','write']}));
-    assert.doesNotMatch(guidance,/messaging|memory|browser|slides/i);
-    assert.match(guidance,/Before claiming a capability is unavailable/);
-    assert.match(guidance,/pane-list target with id="\$PHILBY_FRAME"/);
-    assert.match(guidance,/read logs on demand/);
-    assert.doesNotMatch(guidance,/pinny|%28|out\.log/);
+    for(const request of requests) {
+      assert.deepEqual(request.tools,['bash','edit','read','write']);
+      assert.ok(request.system.includes(guidance));
+      assert.ok(request.system.includes(sharedMakefile.trim()));
+      assert.match(request.system,/^transcribe:$/m);
+      assert.doesNotMatch(request.system,/^(help|ask|reason|twitter):/m);
+    }
     assert.deepEqual(await p.operation({op:'tools'}),{shared:readFileSync(join(directory,'shared','Makefile'),'utf8'),frame:makefile});
   }finally{await p.close();}
 });
@@ -460,7 +463,8 @@ test('reopening with selected sources and memory adds only their current referen
     }
     assert.doesNotMatch(systems[0],/<saved-memory>|populated memory/);
     assert.match(systems[1],/populated memory/);
-    assert.ok(systems[2].includes(join(directory,'shared','Makefile')));
+    assert.equal(systems[2].split(sharedMakefile.trim()).length,2);
+    assert.doesNotMatch(systems[2],/<tool-sources>/);
     assert.ok(!systems[2].includes(file));
     assert.doesNotMatch(systems[2],/populated memory|shared-tool/);
     const stored=(await p.conversation.context(ctx)).messages.filter(message=>message.role==='system');
@@ -476,7 +480,10 @@ test('frame scope survives compaction and loads independently on reopening',asyn
   writeFileSync(join(b.tools,'SCOPE.md'),'beta-only-instructions');
   const verify=(scope:string)=>async(context:TranscriptContext)=>{
     const request=await providerRequest(context);
-    assert.deepEqual(request,{system:[guidance,scope].join('\n\n'),tools:['bash','edit','read','write']});
+    assert.ok(request.system.includes(scope));
+    assert.ok(request.system.includes(sharedMakefile.trim()));
+    assert.ok(request.system.includes(guidance));
+    assert.doesNotMatch(request.system,/root-only-instructions/);
     return fauxAssistantMessage('instructions verified');
   };
   const f=fixture([fauxAssistantMessage('older history summarized'),verify('alpha-only-instructions'),verify('alpha-only-instructions'),verify('changed-alpha-instructions')]);
@@ -641,9 +648,17 @@ test('unsafe side effect interrupted by close is not repeated',async()=>{
   try {await q.conversation.waitForIdle(ctx);assert.equal(readFileSync(file,'utf8'),'once\n');assert.match(JSON.stringify(await q.operation({op:'capture'})),/interrupt/i);}finally{await q.close();}
 });
 test('native tools use frame cwd and shared Make capabilities',async()=>{
-  const f=fixture([fauxAssistantMessage([fauxToolCall('bash',{command:`pwd; make -C '${directory}/shared' help`})],{stopReason:'toolUse'}),fauxAssistantMessage('tools verified')]);
+  const module=join(directory,'shared','ocr');
+  mkdirSync(module);
+  writeFileSync(join(module,'Makefile'),'run:\n\t@pwd > ocr-result\n');
+  const f=fixture([fauxAssistantMessage([fauxToolCall('bash',{command:'make -f "$PHILBY_ROOT/shared/Makefile" ocr'})],{stopReason:'toolUse'}),fauxAssistantMessage('tools verified')]);
   const p=await Frame.open('tools',f.models,model);
-  try {await (await p.conversation.submit({type:'input',content:'tools'},ctx)).wait(ctx);const transcript=JSON.stringify(await p.operation({op:'capture'}));assert.ok(transcript.includes(paths('tools').tools));assert.ok(transcript.includes('shared-tool'));}finally{await p.close();}
+  try {
+    const result=await (await p.conversation.submit({type:'input',content:'tools'},ctx)).wait(ctx);
+    assert.equal(result.status,'done');
+    const tools=paths('tools').tools;
+    assert.equal(fs.realpathSync(readFileSync(join(tools,'ocr-result'),'utf8').trim()),fs.realpathSync(tools));
+  }finally{await p.close();}
 });
 test('stop preserves follow-ups without automatically restarting them',async()=>{
   const f=fixture([fauxAssistantMessage('slow '.repeat(100)),fauxAssistantMessage('next response'),fauxAssistantMessage('still available')],10);
@@ -825,6 +840,7 @@ test('new reloads instructions, sources, settings and tool environment only at t
     await submit();
     writeFileSync(join(directory,'FRAME.md'),guidance+'\nReloaded shared instructions.');
     writeFileSync(scope,'Reloaded frame scope.');
+    writeFileSync(join(directory,'shared','Makefile'),sharedMakefile+'reload-probe:\n');
     writeFileSync(join(tools,'.env'),'RELOAD_VALUE=after\n');
     writeFrameSettings(tools,{model:alternate,memory:true,thinkingLevel:'high',toolSources:['frame/local.mk']});
     await submit();
@@ -846,13 +862,14 @@ test('new reloads instructions, sources, settings and tool environment only at t
     assert.equal(requests[2].system,requests[3].system);
     assert.match(requests[2].system,/Reloaded shared instructions/);
     assert.match(requests[2].system,/Reloaded frame scope/);
+    assert.match(requests[2].system,/reload-probe:/);
     assert.match(requests[2].system,/retained reload memory/);
     assert.ok(requests[2].system.includes(source));
     writeFrameSettings(tools,{model});
     await p.operation({op:'new'});
     await submit();
     assert.doesNotMatch(requests[4].system,/retained reload memory|local\.mk/);
-  }finally{writeFileSync(join(directory,'FRAME.md'),guidance);await p.close();}
+  }finally{writeFileSync(join(directory,'FRAME.md'),guidance);writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);await p.close();}
 });
 test('new validates configuration before clearing history or the current environment',async()=>{
   const f=fixture();

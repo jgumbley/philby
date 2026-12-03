@@ -36,10 +36,6 @@ test('search immediately publishes to the daily journal and preserves earlier ev
   const updated=readFileSync(join(frame,path),'utf8');
   assert.ok(updated.startsWith(original));
   assert.match(updated.slice(original.length),/Second query[\s\S]*Recovery/);
-  await Promise.all(['parallel-one','parallel-two','parallel-three'].map(query=>recordSearch(frame,query,results)));
-  const concurrent=readFileSync(join(frame,path),'utf8');
-  assert.ok(concurrent.startsWith(updated));
-  for(const query of ['parallel-one','parallel-two','parallel-three']) assert.equal(concurrent.split(query).length-1,1);
 });
 
 test('search refuses a symlinked wiki without writing outside the frame',async t=>{

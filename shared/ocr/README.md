@@ -3,7 +3,7 @@
 Extract English text from one local PDF, PNG or JPEG through a direct Make command. OCR uses pinned `scribe.js-ocr` 0.17.0 and the local English model from `@tesseract.js-data/eng` 1.0.0. `make deps` installs both through the root npm lockfile. Recognition runs locally without downloading models.
 
 ```sh
-make -C shared ocr-diagnose
+make -C shared/ocr diagnose
 make -C shared ocr INPUT=/absolute/path/document.pdf
 make -C shared ocr INPUT=/absolute/path/screenshot.png OUTPUT=/absolute/path/new-text.txt
 ```
@@ -23,7 +23,6 @@ Each invocation runs one process with two OCR workers and releases Scribe resour
 ## Checks
 
 ```sh
-make -C shared ocr-lint ocr-test
 make -C shared/ocr lint test
 ```
 

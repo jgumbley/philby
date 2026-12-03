@@ -12,7 +12,8 @@ pass through article review or batch staging.
 
 ## Commands
 
-Run from the owning frame:
+These commands apply to frames that already provide the editorial targets.
+For a plain frame, use the [shared publication workflow](AUTHORING.md#publish-article-batches-without-a-review-queue).
 
 ```sh
 make editorial-lint

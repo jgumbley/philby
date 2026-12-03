@@ -22,7 +22,7 @@ make ingest
 ```
 
 Requires Rust, Cargo, rustfmt, Clippy, Make, Bash, and a native linker. The
-`wiki-*` adapter targets also require Node and util-linux `flock`. `make` and
+`wiki-*` adapter targets also require Node. `make` and
 `make ci` check formatting, run strict Clippy and all tests, and build the debug
 binary. Formatting checks do not change files; `make fmt` applies formatting.
 `make compile` is an incremental locked build without tests. `make release`
@@ -35,7 +35,7 @@ tree-sitter resolution.
 
 `make wiki-journal GRAPH_ROOT=path` appends `PROMPT_FILE`, `prompt` or stdin to
 the UTC daily published journal. It preserves existing bytes and atomically
-replaces the single journal file under the same graph lock used by other writes.
+replaces the single journal file.
 It refuses unfinished batch publications and unsafe paths. No draft, review
 queue or separate publication step is involved. Philby web search uses this
 operation before acknowledging success; raw search results are not verified claims.
@@ -55,8 +55,7 @@ frame conversations are excluded.
 
 Keyboard controls: `w` Wiki, `j` Journal, `b`/Backspace back, Tab select a link,
 Enter follow it, arrows and PageUp/PageDown scroll, `r` reload published content,
-`q` quit. Mouse wheel scrolls. Reads take the same graph lock as publishing only
-while loading; an open browser does not block subsequent publication. There is
+`q` quit. Mouse wheel scrolls. An open browser can refresh after publication. There is
 no HTTP server, service installation or background viewer lifecycle.
 
 Each frame sets its own editorial conventions. For journal-only sourcing, a frame can include `$(PHILBY_ROOT)/shared/graphwiki/authoring/authoring.mk` in its own Makefile and adopt the [authoring guidance](authoring/AUTHORING.md) and [editorial checks](authoring/EDITORIAL.md). Saved frames using the retired Graphwiki creation recipe already have local copies of their tools and guidance.
@@ -112,8 +111,7 @@ make -f shared/graphwiki/Makefile wiki-lint GRAPH_ROOT=path/to/wiki
 The same targets remain available through `make -f shared/Makefile`. Context
 accepts `PROMPT_FILE`, `prompt`, or stdin; publish accepts `CHANGE`. Relative
 paths resolve from the caller's working directory; use `-f` to preserve that
-directory. Commands serialize per canonical graph root with `flock`; external
-editors must still respect the single-writer rule. Shared `wiki-engine-lint` and
+directory. Shared `wiki-engine-lint` and
 `wiki-test` delegate to this module's `lint` and `ci` targets. The module's
 `lint` target runs Clippy; `wiki-lint` checks a graph.
 
