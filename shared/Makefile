@@ -22,9 +22,10 @@ select-target:
 	@echo 'Supply a shared target' >&2; exit 1
 
 .PHONY: pane-start pane-list pane-stop
-pane-start pane-stop: override export PANE := $(value PANE)
-pane-start: override export TARGET := $(value TARGET)
-pane-start: override export PANE_SOURCE := $(value PANE_SOURCE)
+export PANE TARGET PANE_SOURCE
+pane-start pane-stop: override PANE := $(value PANE)
+pane-start: override TARGET := $(value TARGET)
+pane-start: override PANE_SOURCE := $(value PANE_SOURCE)
 pane-start pane-list pane-stop: override MAKEOVERRIDES :=
 pane-start pane-list pane-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
