@@ -26,20 +26,24 @@ test('shared search uses the calling frame, preserves literal prompt inputs and 
       assert.equal(new Headers(options.headers).get('authorization'),'Bearer fixture-key');
       const request=JSON.parse(options.body);
       assert.equal(request.tools[0].type,'openrouter:web_search');
+      assert.equal(request.tool_choice,'required');
+      assert.equal(request.tools.length,1);
+      assert.equal(request.max_tool_calls,1);
+      assert.equal(request.tools[0].parameters.max_uses,1);
       assert.ok(request.messages[0].content.includes(new Date().toISOString().slice(0,10)+' UTC'));
       assert.equal(request.messages.at(-1).content,process.env.EXPECTED_QUERY);
       if(process.env.FAIL_SEARCH) return new Response(null,{status:503});
       const citation={type:'url_citation',url_citation:{title:'Replay rules',url:'https://docs.example/replay',content:'Recorded evidence'}};
-      return Response.json({usage:{server_tool_use_details:{web_search_requests:1}},choices:[{finish_reason:'stop',message:{content:'Generated prose',annotations:[citation]}}]});
+      return Response.json({usage:{server_tool_use_details:{web_search_requests:Number(process.env.SEARCH_COUNT)}},choices:[{finish_reason:'stop',message:{content:'Generated prose',annotations:[citation]}}]});
     };
   `);
   const shared=fileURLToPath(new URL('../../shared',import.meta.url));
   const query='Pi $(error unexpected-expansion) $HOME';
-  function search(args:string[],input='',fail=false) {
+  function search(args:string[],input='',fail=false,count=1) {
     return spawnSync('make',['-C',shared,'search','id=other',...args],{
       cwd:caller,input,encoding:'utf8',
       env:{PATH:process.env.PATH,PHILBY_ROOT:root,PHILBY_FRAMES_DIR:frames,PHILBY_FRAME:'inkling',
-        NODE_OPTIONS:`--import=${preload}`,PI_OFFLINE:'1',EXPECTED_QUERY:query,FAIL_SEARCH:fail?'1':'',
+        NODE_OPTIONS:`--import=${preload}`,PI_OFFLINE:'1',EXPECTED_QUERY:query,FAIL_SEARCH:fail?'1':'',SEARCH_COUNT:String(count),
         RUSTUP_HOME:process.env.RUSTUP_HOME,CARGO_HOME:process.env.CARGO_HOME}
     });
   }
@@ -61,6 +65,13 @@ test('shared search uses the calling frame, preserves literal prompt inputs and 
   }
   const repeated=readFileSync(path,'utf8');
   assert.equal(repeated.split('Recorded evidence').length-1,3);
+  for(const count of [0,2]) {
+    const result=search([],query,false,count);
+    assert.notEqual(result.status,0);
+    assert.match(result.stderr,/did not execute one web search/);
+    assert.equal(result.stdout,'');
+    assert.equal(readFileSync(path,'utf8'),repeated);
+  }
   const failure=search([],query,true);
   assert.notEqual(failure.status,0);
   assert.match(failure.stderr,/HTTP 503/);

@@ -2,14 +2,16 @@ use std::io::{self, Write};
 
 use crossterm::{cursor, event, execute, queue, style, terminal};
 
-use style::Attribute::{Bold, Italic, Reverse, Underlined};
+use style::{Attribute, Color};
+use unicode_width::UnicodeWidthChar;
 
-use super::document::{Cell, Document, Target};
+use super::document::{Cell, Document, Style, Target};
 
 pub struct Terminal;
 
 impl Terminal {
     pub fn open() -> io::Result<Self> {
+        style::force_color_output(true);
         terminal::enable_raw_mode()?;
         let terminal = Self;
         execute!(
@@ -34,207 +36,196 @@ impl Drop for Terminal {
     }
 }
 
+const NAV: [(&str, char); 3] = [("Wiki", 'w'), ("Journal", 'j'), ("Back", 'b')];
+const SEPARATOR: &str = " ~|~ ";
+const READING_WIDTH: u16 = 66;
+
+#[derive(Default)]
+pub struct Viewport {
+    left: u16,
+    pub width: u16,
+    pub height: u16,
+    pub offset: usize,
+}
+
+impl Viewport {
+    pub fn new(terminal_width: u16, height: u16) -> Self {
+        let width = terminal_width.min(READING_WIDTH);
+        Self {
+            left: (terminal_width - width) / 2,
+            width,
+            height,
+            offset: 0,
+        }
+    }
+
+    pub fn column(&self, x: u16) -> Option<u16> {
+        x.checked_sub(self.left).filter(|col| *col < self.width)
+    }
+
+    pub fn body_height(&self) -> usize {
+        self.height.saturating_sub(1) as usize
+    }
+}
+
 pub fn draw(
     document: &Document,
-    offset: usize,
+    view: &Viewport,
     selected: Option<usize>,
     message: &str,
 ) -> io::Result<()> {
-    let (width, height) = terminal::size()?;
     let mut output = Vec::new();
-    header(&mut output, width)?;
-    body(&mut output, document, (offset, height), selected)?;
-    footer(&mut output, message, (width, height))?;
-    present(&output)
-}
-
-fn present(frame: &[u8]) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(frame)?;
-    stdout.flush()
-}
-
-const TABS: [(&str, style::Color); 3] = [
-    (
-        " Wiki ",
-        style::Color::Rgb {
-            r: 97,
-            g: 175,
-            b: 239,
-        },
-    ),
-    (
-        " Journal ",
-        style::Color::Rgb {
-            r: 229,
-            g: 192,
-            b: 123,
-        },
-    ),
-    (
-        " Back ",
-        style::Color::Rgb {
-            r: 198,
-            g: 120,
-            b: 221,
-        },
-    ),
-];
-const BAR: style::Color = style::Color::Rgb {
-    r: 40,
-    g: 44,
-    b: 52,
-};
-const DIM: style::Color = style::Color::Rgb {
-    r: 92,
-    g: 99,
-    b: 112,
-};
-const TEXT: style::Color = style::Color::Rgb {
-    r: 171,
-    g: 178,
-    b: 191,
-};
-
-fn header(output: &mut impl Write, width: u16) -> io::Result<()> {
     queue!(
         output,
         terminal::BeginSynchronizedUpdate,
-        style::SetAttribute(style::Attribute::Reset),
+        style::SetAttribute(Attribute::Reset),
         terminal::Clear(terminal::ClearType::All),
-        cursor::MoveTo(0, 0),
-        style::SetBackgroundColor(BAR)
+        cursor::MoveTo(0, 0)
     )?;
-    for (label, color) in TABS {
-        tab(output, label, color)?;
-    }
-    let used: usize = TABS.iter().map(|(label, _)| label.len() + 1).sum();
-    queue!(
-        output,
-        style::SetForegroundColor(DIM),
-        style::Print(format!(
-            "{:<1$}",
-            "  Graphwiki",
-            (width as usize).saturating_sub(used)
-        )),
-        style::ResetColor,
-        cursor::MoveTo(0, 1),
-        style::SetForegroundColor(DIM),
-        style::Print("─".repeat(width as usize)),
-        style::ResetColor
-    )
-}
-
-fn tab(output: &mut impl Write, label: &str, color: style::Color) -> io::Result<()> {
-    queue!(
-        output,
-        style::SetForegroundColor(color),
-        style::SetAttribute(style::Attribute::Bold),
-        style::Print(label),
-        style::SetAttribute(style::Attribute::NormalIntensity),
-        style::Print(" ")
-    )
+    body(&mut output, document, view, selected)?;
+    footer(&mut output, view, message)?;
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&output)?;
+    stdout.flush()
 }
 
 fn body(
     output: &mut impl Write,
     document: &Document,
-    viewport: (usize, u16),
+    view: &Viewport,
     selected: Option<usize>,
 ) -> io::Result<()> {
     for (row, cells) in document
         .rows
         .iter()
-        .skip(viewport.0)
-        .take(viewport.1.saturating_sub(3) as usize)
+        .skip(view.offset)
+        .take(view.body_height())
         .enumerate()
     {
-        queue!(output, cursor::MoveTo(0, row as u16 + 2))?;
-        for cell in cells {
-            print_cell(output, cell, document, selected)?;
-        }
+        queue!(output, cursor::MoveTo(view.left, row as u16))?;
+        print_row(output, cells, document, selected)?;
     }
     Ok(())
 }
 
-fn footer(output: &mut impl Write, message: &str, size: (u16, u16)) -> io::Result<()> {
-    let text = clipped(message, size.0);
-    let fill = " ".repeat((size.0 as usize).saturating_sub(text.chars().count()));
+pub fn menu(editable: bool) -> String {
+    let nav = NAV.map(|(label, _)| label).join(SEPARATOR);
+    if editable {
+        [nav.as_str(), "e edit", "Tab/Enter", "q quit"].join(SEPARATOR)
+    } else {
+        [nav.as_str(), "Tab select", "Enter open", "q quit"].join(SEPARATOR)
+    }
+}
+
+fn footer(output: &mut impl Write, view: &Viewport, text: &str) -> io::Result<()> {
     queue!(
         output,
-        style::SetAttribute(style::Attribute::Reset),
-        cursor::MoveTo(0, size.1.saturating_sub(1)),
-        style::SetBackgroundColor(BAR),
-        style::SetForegroundColor(TEXT),
-        style::Print(text),
-        style::Print(fill),
+        style::SetAttribute(Attribute::Reset),
+        cursor::MoveTo(view.left, view.height.saturating_sub(1)),
+        style::SetForegroundColor(Color::DarkGrey),
+        style::Print(clipped(text, view.width)),
         style::ResetColor,
         terminal::EndSynchronizedUpdate
     )
 }
 
 fn clipped(text: &str, width: u16) -> String {
+    let mut remaining = width as usize;
     text.chars()
         .filter(|c| !c.is_control())
-        .take(width as usize)
+        .take_while(|c| {
+            let size = UnicodeWidthChar::width(*c).unwrap_or(0);
+            if size > remaining {
+                return false;
+            }
+            remaining -= size;
+            true
+        })
         .collect()
 }
 
-fn print_cell(
+fn print_row(
     output: &mut impl Write,
-    cell: &Cell,
+    cells: &[Cell],
     document: &Document,
     selected: Option<usize>,
 ) -> io::Result<()> {
-    queue!(output, style::SetAttribute(style::Attribute::Reset))?;
-    apply(output, cell, selected)?;
-    if let Some(Target::Web(url)) = cell.link.map(|i| &document.links[i]) {
-        let url: String = url.chars().filter(|c| !c.is_control()).collect();
-        write!(output, "\x1b]8;;{url}\x1b\\{}\x1b]8;;\x1b\\", cell.text)
-    } else {
-        write!(output, "{}", cell.text)
-    }
-}
-
-fn apply(output: &mut impl Write, cell: &Cell, selected: Option<usize>) -> io::Result<()> {
-    let (color, attributes) = appearance(cell, selected);
-    queue!(output, style::SetForegroundColor(color))?;
-    for attribute in attributes {
-        queue!(output, style::SetAttribute(*attribute))?;
+    for run in cells.chunk_by(|a, b| a.link == b.link && a.style == b.style) {
+        print_run(output, run, document, selected)?;
     }
     Ok(())
 }
 
-type Look = (style::Color, &'static [style::Attribute]);
-
-const LOOKS: [Look; 11] = [
-    (TEXT, &[]),
-    (rgb(97, 175, 239), &[Bold, Underlined]),
-    (rgb(224, 108, 117), &[Bold]),
-    (rgb(229, 192, 123), &[Bold]),
-    (rgb(152, 195, 121), &[Bold]),
-    (rgb(255, 255, 255), &[Bold]),
-    (rgb(198, 120, 221), &[Italic]),
-    (rgb(152, 195, 121), &[]),
-    (DIM, &[Italic]),
-    (rgb(209, 154, 102), &[Bold]),
-    (rgb(209, 154, 102), &[]),
-];
-
-fn appearance(cell: &Cell, selected: Option<usize>) -> Look {
-    match cell.link {
-        Some(link) if Some(link) == selected => (rgb(229, 192, 123), &[Bold, Reverse]),
-        Some(_) => (rgb(86, 182, 194), &[Underlined]),
-        None => LOOKS[cell.style as usize],
+fn print_run(
+    output: &mut impl Write,
+    run: &[Cell],
+    document: &Document,
+    selected: Option<usize>,
+) -> io::Result<()> {
+    let cell = &run[0];
+    let (color, attrs) = appearance(cell, selected);
+    queue!(
+        output,
+        style::SetAttribute(Attribute::Reset),
+        style::SetForegroundColor(color)
+    )?;
+    for attr in attrs {
+        queue!(output, style::SetAttribute(*attr))?;
+    }
+    let text: String = run.iter().map(|cell| cell.text).collect();
+    if let Some(Target::Web(url)) = cell.link.map(|i| &document.links[i]) {
+        let url: String = url.chars().filter(|c| !c.is_control()).collect();
+        write!(output, "\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
+    } else {
+        write!(output, "{text}")
     }
 }
 
-const fn rgb(r: u8, g: u8, b: u8) -> style::Color {
-    style::Color::Rgb { r, g, b }
+type Look = (Color, &'static [Attribute]);
+
+fn appearance(cell: &Cell, selected: Option<usize>) -> Look {
+    match cell.link {
+        Some(link) if Some(link) == selected => (
+            Color::DarkCyan,
+            &[Attribute::Underlined, Attribute::Reverse],
+        ),
+        Some(_) => (Color::DarkCyan, &[Attribute::Underlined]),
+        None => (color(cell.style), attributes(cell.style)),
+    }
+}
+
+fn color(style: Style) -> Color {
+    match style {
+        Style::Title | Style::Heading1 | Style::Code => Color::DarkCyan,
+        Style::Key | Style::Marker | Style::Quote => Color::DarkGrey,
+        _ => Color::Reset,
+    }
+}
+
+fn attributes(style: Style) -> &'static [Attribute] {
+    match style {
+        Style::Title | Style::Heading1 | Style::Heading2 | Style::Heading3 | Style::Strong => {
+            &[Attribute::Bold]
+        }
+        Style::Emphasis => &[Attribute::Italic],
+        _ => &[],
+    }
+}
+
+pub fn nav_key(column: u16) -> Option<char> {
+    let mut start = 0;
+    for (label, key) in NAV {
+        let end = start + label.len() as u16;
+        if (start..end).contains(&column) {
+            return Some(key);
+        }
+        start = end + SEPARATOR.len() as u16;
+    }
+    None
 }
 
 pub fn clicked(document: &Document, offset: usize, column: u16, row: u16) -> Option<usize> {
-    let cells = document.rows.get(offset + row.checked_sub(2)? as usize)?;
+    let cells = document.rows.get(offset + row as usize)?;
     let mut position = 0;
     for cell in cells {
         position += cell.width;
@@ -243,4 +234,27 @@ pub fn clicked(document: &Document, offset: usize, column: u16, row: u16) -> Opt
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Viewport;
+
+    #[test]
+    fn reading_column_uses_the_available_width_up_to_its_limit() {
+        for (pane, left, width) in [
+            (1, 0, 1),
+            (65, 0, 65),
+            (66, 0, 66),
+            (67, 0, 66),
+            (141, 37, 66),
+        ] {
+            let view = Viewport::new(pane, 24);
+            assert_eq!((view.left, view.width), (left, width));
+            assert_eq!(view.column(left), Some(0));
+            assert_eq!(view.column(left + width - 1), Some(width - 1));
+            assert_eq!(view.column(left + width), None);
+        }
+        assert_eq!(Viewport::new(141, 24).column(36), None);
+    }
 }

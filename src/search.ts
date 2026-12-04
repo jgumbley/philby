@@ -17,10 +17,11 @@ export async function searchOpenRouter(query:string):Promise<SearchResult[]> {
     body:JSON.stringify({
       model:'openai/gpt-4.1-mini',
       messages:[
-        {role:'system',content:`Today is ${today} UTC. Search thoroughly`},
+        {role:'system',content:`Today is ${today} UTC. Call the web search tool exactly once using the user’s exact query. After the search, reply with “Done”.`},
         {role:'user',content:query}
       ],
       tools:[{type:'openrouter:web_search',parameters:{engine:'exa',max_results:5,max_characters:750,max_uses:1}}],
+      tool_choice:'required',
       max_tool_calls:1
     })
   });

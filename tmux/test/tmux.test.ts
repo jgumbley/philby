@@ -337,6 +337,14 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     assert.ok((await screen(first.pane)).includes('author draft original unsaved'));
     await tmux('send-keys','-t',first.pane,':wq','Enter');
     await until(async()=>readFileSync(source,'utf8')==='author draft original unsaved\n' && (await screen(first.pane)).includes('Press Enter to rerun'));
+    const reopened=await Promise.all([edit('author',source),edit('author',source)]);
+    assert.ok(reopened.every(editor=>editor.pane===first.pane && !editor.started));
+    await until(async()=>{
+      const content=await screen(first.pane);
+      return content.includes('author draft original unsaved') && !content.includes('Press Enter to rerun');
+    });
+    await tmux('send-keys','-t',first.pane,':q','Enter');
+    await until(async()=>(await screen(first.pane)).includes('Press Enter to rerun'));
     await tmux('send-keys','-t',first.pane,'Enter');
     await until(async()=>(await screen(first.pane)).includes('author draft original unsaved'));
   } finally {
@@ -749,6 +757,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   for(const entry of ['tmux','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
   symlinkSync(join(root,'dist','src'),join(dist,'src'));
   writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
+  writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
   const start=async()=>JSON.parse(await command('-C',shared,'transcribe','id=scribe'));

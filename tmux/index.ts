@@ -11,6 +11,7 @@ import { request, running } from '../src/ipc.js';
 import { confirmClose } from './confirm-close.js';
 import { installKittyNavigation } from './kitty.js';
 import { withTmuxPassthrough } from './kitty-route.js';
+import { resumeEditor } from './pane-run.js';
 
 export { root, framesRoot, runtimeDir };
 type BrowserName = 'chrome' | 'firefox';
@@ -134,7 +135,7 @@ export function openShell() {
 export function showEditorPane(pane:string,label:string) {
   tmux(['rename-window','-t',pane,'--',label,';',
     'select-pane','-t',pane,'-T',label,';',
-    'select-window','-t',pane,';','select-pane','-t',pane]);
+    'select-window','-t',pane,';','select-pane','-t',pane,';',...resumeEditor(pane)]);
 }
 type PaneSource = 'frame' | 'shared';
 function paneName(name:string) {

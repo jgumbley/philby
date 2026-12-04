@@ -57,6 +57,17 @@ test('frame settings round-trip selected sources and memory when the model is up
   }
 });
 
+test('saved frames with a retired messaging preference retain their active settings',()=>{
+  const path=frame('legacy-messaging');
+  const file=join(path,'frame.env');
+  for(const value of ['true','false']) {
+    const source=`FRAME_MODEL=test/owner/model\nFRAME_MESSAGING=${value}\nFRAME_THINKING_LEVEL=high\n`;
+    writeFileSync(file,source);
+    assert.deepEqual(readFrameSettings(path),{model,thinkingLevel:'high'});
+    assert.equal(readFileSync(file,'utf8'),source);
+  }
+});
+
 test('invalid updates preserve the previous settings file',()=>{
   const path=frame('invalid-update');
   writeFrameSettings(path,{model});
@@ -70,7 +81,7 @@ test('invalid updates preserve the previous settings file',()=>{
 
 test('present malformed frame settings fail instead of becoming a missing file',()=>{
   const path=frame('invalid-read');
-  for(const source of ['', 'FRAME_MODEL=invalid\n', 'FRAME_MODEL=test/model\nFRAME_THINKING_LEVEL=unknown\n', 'FRAME_MODEL=test/model\nUNRECOGNIZED=secret-marker\n', 'FRAME_MODEL=test/one\nFRAME_MODEL=test/two\n', 'FRAME_MODEL=test/model\ninvalid syntax\n', 'FRAME_MODEL=test/model\nFRAME_MESSAGING=true\n']) {
+  for(const source of ['', 'FRAME_MODEL=invalid\n', 'FRAME_MODEL=test/model\nFRAME_THINKING_LEVEL=unknown\n', 'FRAME_MODEL=test/model\nUNRECOGNIZED=secret-marker\n', 'FRAME_MODEL=test/one\nFRAME_MODEL=test/two\n', 'FRAME_MODEL=test/model\ninvalid syntax\n', 'FRAME_MODEL=test/model\nFRAME_MESSAGING=invalid\n']) {
     writeFileSync(join(path,'frame.env'),source);
     assert.throws(()=>readFrameSettings(path),error=>error instanceof Error && !error.message.includes('secret-marker'));
   }

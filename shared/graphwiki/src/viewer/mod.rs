@@ -1,4 +1,5 @@
 mod document;
+mod editor;
 mod screen;
 
 use std::{path::Path, time::Duration};
@@ -8,24 +9,24 @@ use crossterm::{
     terminal,
 };
 
-use crate::{graph::Graph, publish, Result};
+use crate::{graph::Graph, page::Page, publish, Result};
 use document::{Document, Target};
-
-const HELP: &str =
-    "Click links | Tab/Enter | arrows/PgUp/PgDn | w wiki | j journal | b back | r refresh | q quit";
+use editor::FrameEditor;
 
 #[derive(Clone, Default)]
 struct Location {
     page: Option<String>,
     journals: bool,
-    offset: usize,
+    anchor: (usize, usize),
 }
 
 struct Viewer {
     graph: Graph,
+    editor: Option<FrameEditor>,
     location: Location,
     history: Vec<Location>,
     selected: Option<usize>,
+    view: screen::Viewport,
     message: String,
 }
 
@@ -34,10 +35,12 @@ pub fn run(root: &Path) -> Result<()> {
     let _terminal = screen::Terminal::open().map_err(|e| e.to_string())?;
     let mut viewer = Viewer {
         graph,
+        editor: FrameEditor::from_env(),
         location: Location::default(),
         history: Vec::new(),
         selected: None,
-        message: HELP.into(),
+        view: screen::Viewport::default(),
+        message: String::new(),
     };
     viewer.run(root).map_err(|e| e.to_string())
 }
@@ -101,30 +104,45 @@ impl Viewer {
     }
 
     fn draw(&mut self) -> std::io::Result<Document> {
-        let document = self.document(terminal::size()?.0.saturating_sub(1).max(1) as usize);
-        self.location.offset = self
-            .location
-            .offset
-            .min(document.rows.len().saturating_sub(1));
-        screen::draw(
-            &document,
-            self.location.offset,
-            self.selected,
-            &self.message,
-        )?;
+        let (width, height) = terminal::size()?;
+        self.view = screen::Viewport::new(width, height);
+        let document = self.document(self.view.width as usize);
+        self.view.offset = document
+            .row_at(self.location.anchor)
+            .min(document.rows.len().saturating_sub(self.view.body_height()));
+        let footer = if self.message.is_empty() {
+            screen::menu(self.editor.is_some() && self.editable_page().is_some())
+        } else {
+            self.message.clone()
+        };
+        screen::draw(&document, &self.view, self.selected, &footer)?;
         Ok(document)
     }
 
     fn document(&self, width: usize) -> Document {
-        if let Some(page) = self
-            .location
-            .page
-            .as_ref()
-            .and_then(|key| self.graph.pages.get(key))
-        {
+        if let Some(page) = self.current_page() {
             return Document::article(&self.graph, page, width);
         }
         Document::catalogue(&self.graph, self.location.journals, width)
+    }
+
+    fn current_page(&self) -> Option<&Page> {
+        self.graph.pages.get(self.location.page.as_ref()?)
+    }
+
+    fn editable_page(&self) -> Option<&Page> {
+        self.current_page().filter(|page| !page.system())
+    }
+
+    fn edit(&self, root: &Path) -> Result<()> {
+        let page = self
+            .editable_page()
+            .ok_or("Open an article or journal entry to edit.")?;
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or("Open the wiki in a Philby frame to edit.")?;
+        editor.open(root, page)
     }
 
     fn event(&mut self, event: Event, document: &Document, root: &Path) -> bool {
@@ -143,11 +161,8 @@ impl Viewer {
 
     fn key(&mut self, key: KeyCode, document: &Document, root: &Path) {
         match key {
-            KeyCode::Char('w') => self.navigate(Location::default()),
-            KeyCode::Char('j') => self.navigate(Location {
-                journals: true,
-                ..Location::default()
-            }),
+            KeyCode::Char(key @ ('w' | 'j' | 'b')) => self.nav(key),
+            KeyCode::Char('e') => self.message = self.edit(root).err().unwrap_or_default(),
             KeyCode::Char('r') => self.refresh(root),
             _ => self.navigation_key(key, document),
         }
@@ -155,42 +170,46 @@ impl Viewer {
 
     fn navigation_key(&mut self, key: KeyCode, document: &Document) {
         match key {
-            KeyCode::Char('b') | KeyCode::Backspace => self.back(),
+            KeyCode::Backspace => self.back(),
             KeyCode::Tab => self.select_next(document),
             KeyCode::Enter => self.activate(self.selected, document),
-            _ => self.scroll_key(key),
+            _ => self.scroll_key(key, document),
         }
     }
 
-    fn scroll_key(&mut self, key: KeyCode) {
-        let delta = [
+    fn scroll_key(&mut self, key: KeyCode, document: &Document) {
+        let page = self.view.body_height() as isize;
+        if let Some((_, delta)) = [
             (KeyCode::Up, -1),
             (KeyCode::Down, 1),
-            (KeyCode::PageUp, -10),
-            (KeyCode::PageDown, 10),
+            (KeyCode::PageUp, -page),
+            (KeyCode::PageDown, page),
         ]
         .into_iter()
         .find(|(code, _)| *code == key)
-        .map_or(0, |(_, delta)| delta);
-        self.scroll(delta);
+        {
+            self.scroll(delta, document);
+        }
     }
 
-    fn scroll(&mut self, delta: isize) {
-        self.location.offset = self.location.offset.saturating_add_signed(delta);
+    fn scroll(&mut self, delta: isize, document: &Document) {
+        let last = document.rows.len().saturating_sub(self.view.body_height());
+        let offset = self.view.offset.saturating_add_signed(delta).min(last);
+        self.location.anchor = document.anchor(offset);
     }
 
     fn navigate(&mut self, location: Location) {
         self.history.push(self.location.clone());
         self.location = location;
         self.selected = None;
-        self.message = HELP.into();
+        self.message.clear();
     }
 
     fn back(&mut self) {
         if let Some(location) = self.history.pop() {
             self.location = location;
             self.selected = None;
-            self.message = HELP.into();
+            self.message.clear();
         }
     }
 
@@ -213,7 +232,7 @@ impl Viewer {
         }
         self.graph = graph;
         self.selected = None;
-        self.message = HELP.into();
+        self.message.clear();
     }
 
     fn select_next(&mut self, document: &Document) {
@@ -222,11 +241,15 @@ impl Viewer {
         }
         let next = self.selected.map(|i| i + 1).unwrap_or(0) % document.links.len();
         self.selected = Some(next);
-        self.location.offset = document
+        self.message.clear();
+        let row = document
             .rows
             .iter()
             .position(|row| row.iter().any(|cell| cell.link == Some(next)))
             .unwrap_or(0);
+        let last = self.view.height.saturating_sub(2) as usize;
+        self.location.anchor =
+            document.anchor(self.view.offset.clamp(row.saturating_sub(last), row));
     }
 
     fn activate(&mut self, link: Option<usize>, document: &Document) {
@@ -243,33 +266,40 @@ impl Viewer {
 
     fn mouse(&mut self, mouse: event::MouseEvent, document: &Document) {
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.scroll(-3),
-            MouseEventKind::ScrollDown => self.scroll(3),
+            MouseEventKind::ScrollUp => self.scroll(-3, document),
+            MouseEventKind::ScrollDown => self.scroll(3, document),
             MouseEventKind::Down(MouseButton::Left) => self.click(mouse, document),
             _ => (),
         }
     }
 
     fn click(&mut self, mouse: event::MouseEvent, document: &Document) {
-        if mouse.row == 0 {
-            self.header(mouse.column);
+        let Some(column) = self.view.column(mouse.column) else {
+            return;
+        };
+        if mouse.row == self.view.height.saturating_sub(1) {
+            if let Some(key) = screen::nav_key(column).filter(|_| self.message.is_empty()) {
+                self.nav(key);
+            } else {
+                self.message.clear();
+            }
             return;
         }
+        self.message.clear();
         self.activate(
-            screen::clicked(document, self.location.offset, mouse.column, mouse.row),
+            screen::clicked(document, self.view.offset, column, mouse.row),
             document,
         );
     }
 
-    fn header(&mut self, column: u16) {
-        match column {
-            0..=7 => self.navigate(Location::default()),
-            9..=19 => self.navigate(Location {
-                journals: true,
+    fn nav(&mut self, key: char) {
+        if key == 'b' {
+            self.back();
+        } else {
+            self.navigate(Location {
+                journals: key == 'j',
                 ..Location::default()
-            }),
-            21..=28 => self.back(),
-            _ => (),
+            });
         }
     }
 }
@@ -290,13 +320,15 @@ mod tests {
     fn unchanged_refresh_preserves_selection_and_changed_journal_updates_in_place() {
         let mut viewer = Viewer {
             graph: graph("Original evidence"),
+            editor: None,
             location: Location {
                 page: Some("journals/2026-11-27".into()),
                 journals: true,
-                offset: 3,
+                anchor: (3, 0),
             },
             history: Vec::new(),
             selected: Some(0),
+            view: super::screen::Viewport::new(80, 24),
             message: "selected source".into(),
         };
         viewer.update_graph(graph("Original evidence"));
@@ -304,7 +336,7 @@ mod tests {
         assert_eq!(viewer.message, "selected source");
         viewer.update_graph(graph("Original evidence\nNew search result"));
         assert_eq!(viewer.selected, None);
-        assert_eq!(viewer.location.offset, 3);
+        assert_eq!(viewer.location.anchor, (3, 0));
         assert!(viewer
             .graph
             .pages

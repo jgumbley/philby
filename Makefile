@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := run
+include platform.mk
 include shared/graphwiki/clipboard.mk
 export id PHILBY_DETACHED
 .PHONY: run window deps deps-update build config-lint lint test help digest ingest quit cleanup

@@ -4,7 +4,7 @@ Philby's owned Rust engine for small Logseq Markdown file graphs. It publishes
 complete page and journal replacements, builds a deterministic article
 catalogue, searches documents, and checks graph structure. Research content and
 authoring conventions belong to each consuming wiki. There is no model
-invocation or database. A read-only terminal browser runs locally on demand.
+invocation or database. A terminal browser runs locally on demand.
 
 ## Development
 
@@ -41,14 +41,13 @@ queue or separate publication step is involved. Philby web search uses this
 operation before acknowledging success; raw search results are not verified claims.
 Multi-document article changes retain batch staging and recovery receipts.
 
-## Read-only terminal browser
+## Terminal browser
 
 The shared `wiki-pane` target starts this viewer in a frame-owned tmux pane. The viewer reads the owning frame's `wiki/` graph. A first launch creates an empty `wiki/pages/` if the graph is missing. Existing graphs open in place.
 
 Wiki lists articles; Journal lists daily evidence newest first. Click an article,
-`[[wikilink]]`, relative Markdown document link, or backlink to navigate. Click
-the Wiki, Journal and Back tabs to change views. Markdown is displayed with its
-original syntax and highlighted links. HTTP(S) citations use terminal hyperlinks.
+`[[wikilink]]`, relative Markdown document link, or backlink to navigate. The footer provides Wiki, Journal and Back controls. The viewer renders Markdown
+headings and shows links by their labels. HTTP(S) citations use terminal hyperlinks.
 Unresolved links show an explicit message. Code spans and fenced code do not
 create links. Only published pages and journals are read; drafts, receipts and
 frame conversations are excluded.
@@ -57,6 +56,9 @@ Keyboard controls: `w` Wiki, `j` Journal, `b`/Backspace back, Tab select a link,
 Enter follow it, arrows and PageUp/PageDown scroll, `r` reload published content,
 `q` quit. Mouse wheel scrolls. An open browser can refresh after publication. There is
 no HTTP server, service installation or background viewer lifecycle.
+
+In a Philby frame, press `e` on an article or journal entry to open its Markdown
+in the frame’s Neovim pane. Saving the file updates the open reader.
 
 Each frame sets its own editorial conventions. For journal-only sourcing, a frame can include `$(PHILBY_ROOT)/shared/graphwiki/authoring/authoring.mk` in its own Makefile and adopt the [authoring guidance](authoring/AUTHORING.md) and [editorial checks](authoring/EDITORIAL.md). Saved frames using the retired Graphwiki creation recipe already have local copies of their tools and guidance.
 

@@ -1,8 +1,15 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))../Makefile
 
 .PHONY: transcribe-record wiki-pane-view
+ifeq ($(MAKECMDGOALS),transcribe-record)
+include $(ROOT)/platform.mk
+endif
 transcribe-record:
+ifeq ($(PHILBY_PLATFORM),Linux)
+	@exec "$(ROOT)/dist/vosk/bin/python" "$(ROOT)/shared/transcribe/record.py"
+else
 	@exec "$(ROOT)/dist/transcribe"
+endif
 wiki-pane-view:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/graphwiki/Makefile" $@
 

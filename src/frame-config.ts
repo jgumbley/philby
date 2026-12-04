@@ -33,11 +33,15 @@ function parseSettings(source:string):FrameSettings {
     if(!line.trim() || line.trimStart().startsWith('#')) continue;
     const key=line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1];
     if(!key) throw Error('Invalid frame.env assignment; settings must use one line per key');
-    if(!frameSettingKeys.includes(key)) throw Error(`Unknown frame.env setting: ${key}`);
+    if(key!=='FRAME_MESSAGING' && !frameSettingKeys.includes(key)) throw Error(`Unknown frame.env setting: ${key}`);
     if(seen.has(key)) throw Error(`Duplicate frame.env setting: ${key}`);
     seen.add(key);
   }
   const assignments=parseEnv(source);
+  if(seen.has('FRAME_MESSAGING')) {
+    if(!['true','false'].includes(assignments.FRAME_MESSAGING!)) throw Error('Invalid frame.env setting: FRAME_MESSAGING');
+    delete assignments.FRAME_MESSAGING;
+  }
   if(assignments.FRAME_MEMORY==='') throw Error('Invalid empty frame.env setting: FRAME_MEMORY');
   const values=loadEnvironment([join(root,'shared','frame.env.schema')],assignments);
   const model=modelReference(values.FRAME_MODEL);

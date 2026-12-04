@@ -21,7 +21,7 @@ override export CHANGE := $(value CHANGE)
 help:
 	@echo 'wiki-context GRAPH_ROOT=path — search with PROMPT_FILE, prompt, or stdin'
 	@echo 'wiki-publish GRAPH_ROOT=path CHANGE=id; wiki-index; wiki-lint — graph operations'
-	@echo 'wiki-browse GRAPH_ROOT=path — read-only terminal browser with clickable links'
+	@echo 'wiki-browse GRAPH_ROOT=path — terminal browser with clickable links'
 	@echo 'lint — formatting and Clippy; test — lint and tests; ci — test and build'
 
 wiki-context wiki-publish wiki-index wiki-lint wiki-journal:
