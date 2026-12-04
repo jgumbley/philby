@@ -171,7 +171,9 @@ impl Viewer {
     fn navigation_key(&mut self, key: KeyCode, document: &Document) {
         match key {
             KeyCode::Backspace => self.back(),
-            KeyCode::Tab => self.select_next(document),
+            KeyCode::Tab | KeyCode::Down | KeyCode::Up => {
+                self.select_link(document, key == KeyCode::Up)
+            }
             KeyCode::Enter => self.activate(self.selected, document),
             _ => self.scroll_key(key, document),
         }
@@ -179,16 +181,10 @@ impl Viewer {
 
     fn scroll_key(&mut self, key: KeyCode, document: &Document) {
         let page = self.view.body_height() as isize;
-        if let Some((_, delta)) = [
-            (KeyCode::Up, -1),
-            (KeyCode::Down, 1),
-            (KeyCode::PageUp, -page),
-            (KeyCode::PageDown, page),
-        ]
-        .into_iter()
-        .find(|(code, _)| *code == key)
-        {
-            self.scroll(delta, document);
+        match key {
+            KeyCode::PageUp => self.scroll(-page, document),
+            KeyCode::PageDown => self.scroll(page, document),
+            _ => (),
         }
     }
 
@@ -235,11 +231,17 @@ impl Viewer {
         self.message.clear();
     }
 
-    fn select_next(&mut self, document: &Document) {
+    fn select_link(&mut self, document: &Document, previous: bool) {
         if document.links.is_empty() {
             return;
         }
-        let next = self.selected.map(|i| i + 1).unwrap_or(0) % document.links.len();
+        let next = if previous {
+            self.selected
+                .and_then(|i| i.checked_sub(1))
+                .unwrap_or(document.links.len() - 1)
+        } else {
+            self.selected.map_or(0, |i| (i + 1) % document.links.len())
+        };
         self.selected = Some(next);
         self.message.clear();
         let row = document
@@ -306,7 +308,7 @@ impl Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Graph, Location, Viewer};
+    use super::{Graph, KeyCode, Location, Path, Viewer};
     use crate::page::Page;
 
     fn graph(content: &str) -> Graph {
@@ -314,6 +316,43 @@ mod tests {
         let mut graph = Graph::default();
         graph.pages.insert(page.key(), page);
         graph
+    }
+
+    #[test]
+    fn arrows_cycle_links_and_w_returns_to_the_wiki_list() {
+        let mut viewer = Viewer {
+            graph: Graph::default(),
+            editor: None,
+            location: Location::default(),
+            history: Vec::new(),
+            selected: None,
+            view: super::screen::Viewport::new(40, 3),
+            message: String::new(),
+        };
+        for name in ["alpha", "beta", "gamma"] {
+            let page = Page::parse("pages", name.into(), "Article body".into()).unwrap();
+            viewer.graph.pages.insert(page.key(), page);
+        }
+        let wiki = viewer.document(40);
+        for (key, expected) in [
+            (KeyCode::Up, 2),
+            (KeyCode::Down, 0),
+            (KeyCode::Tab, 1),
+            (KeyCode::Down, 2),
+            (KeyCode::Up, 1),
+        ] {
+            viewer.key(key, &wiki, Path::new("."));
+            assert_eq!(viewer.selected, Some(expected));
+        }
+        viewer.key(KeyCode::Enter, &wiki, Path::new("."));
+        assert_eq!(viewer.location.page.as_deref(), Some("pages/beta"));
+        let article = viewer.document(40);
+        viewer.key(KeyCode::Down, &article, Path::new("."));
+        assert_eq!(viewer.selected, None);
+        viewer.key(KeyCode::Char('w'), &article, Path::new("."));
+        assert!(viewer.location.page.is_none());
+        assert!(!viewer.location.journals);
+        assert_eq!(viewer.document(40).links, wiki.links);
     }
 
     #[test]

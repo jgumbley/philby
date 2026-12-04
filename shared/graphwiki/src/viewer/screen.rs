@@ -36,8 +36,8 @@ impl Drop for Terminal {
     }
 }
 
-const NAV: [(&str, char); 3] = [("Wiki", 'w'), ("Journal", 'j'), ("Back", 'b')];
-const SEPARATOR: &str = " ~|~ ";
+const NAV: [(&str, char); 3] = [("w Wiki", 'w'), ("j Journal", 'j'), ("b Back", 'b')];
+const SEPARATOR: &str = "  ";
 const READING_WIDTH: u16 = 66;
 
 #[derive(Default)]
@@ -111,9 +111,9 @@ fn body(
 pub fn menu(editable: bool) -> String {
     let nav = NAV.map(|(label, _)| label).join(SEPARATOR);
     if editable {
-        [nav.as_str(), "e edit", "Tab/Enter", "q quit"].join(SEPARATOR)
+        [nav.as_str(), "↑↓ select", "Enter open", "e edit", "q quit"].join(SEPARATOR)
     } else {
-        [nav.as_str(), "Tab select", "Enter open", "q quit"].join(SEPARATOR)
+        [nav.as_str(), "↑↓ select", "Enter open", "q quit"].join(SEPARATOR)
     }
 }
 

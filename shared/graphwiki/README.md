@@ -52,9 +52,10 @@ Unresolved links show an explicit message. Code spans and fenced code do not
 create links. Only published pages and journals are read; drafts, receipts and
 frame conversations are excluded.
 
-Keyboard controls: `w` Wiki, `j` Journal, `b`/Backspace back, Tab select a link,
-Enter follow it, arrows and PageUp/PageDown scroll, `r` reload published content,
-`q` quit. Mouse wheel scrolls. An open browser can refresh after publication. There is
+`w` returns to the Wiki article list, `j` opens the Journal, and `b` or Backspace goes back.
+Up selects the previous link. Down or Tab selects the next link. Enter follows the selection.
+PageUp, PageDown and the mouse wheel scroll. Press `r` to reload published content or
+`q` to quit. An open browser can refresh after publication. There is
 no HTTP server, service installation or background viewer lifecycle.
 
 In a Philby frame, press `e` on an article or journal entry to open its Markdown
