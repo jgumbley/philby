@@ -1,11 +1,11 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
-import { root, framesRoot, runtimeDir, markUsed, paths, validateFrameId } from '../src/store.js';
+import { root, framesRoot, runtimeDir, runtimeSocket, shortHash, markUsed, paths, validateFrameId } from '../src/store.js';
 import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
 import { request, running } from '../src/ipc.js';
 import { confirmClose } from './confirm-close.js';
@@ -18,8 +18,8 @@ type BrowserName = 'chrome' | 'firefox';
 type BrowserView = {name:BrowserName;pane:string;pid:number;dead:boolean};
 
 const launcher=fileURLToPath(new URL('../src/launch.js',import.meta.url));
-const server=()=>process.env.PHILBY_TMUX_SOCKET || `philby-${createHash('sha256').update(framesRoot).digest('hex').slice(0,12)}`;
-const launchDirectory=()=>join(runtimeDir,`launch-${createHash('sha256').update(server()).digest('hex').slice(0,16)}`);
+const server=()=>process.env.PHILBY_TMUX_SOCKET || `philby-${shortHash(framesRoot,12)}`;
+const launchDirectory=()=>join(runtimeDir,`launch-${shortHash(server())}`);
 const environmentFiles=new Map<boolean,string>();
 function tmux(args:string[], allowFailure=false,timeout?:number) {
   const result=spawnSync('tmux',['-L',server(),'-f',join(root,'tmux','philby.conf'),...args],{encoding:'utf8',timeout});
@@ -161,31 +161,27 @@ function ownerWindow(id:string) {
   if(row && !row[5]) identifyOwner(row[1],row[3],id);
   return row?.[1];
 }
-const paneLogBlocklist=new Set(['wiki','btop']);
-function paneLog(id:string,name:string) {
-  if(paneLogBlocklist.has(name)) return null;
-  return join(paths(id).tools,'panes',paneName(name),'out.log');
-}
 export function listFramePanes(id:string) {
   validateFrameId(id);
-  const format='#{session_name}\t#{@philby_frame}\t#{window_id}\t#{pane_id}\t#{@philby_view}\t#{@philby_pane}\t#{@philby_target}\t#{@philby_source}';
+  const format='#{session_name}\t#{@philby_frame}\t#{window_id}\t#{pane_id}\t#{@philby_view}\t#{@philby_pane}\t#{@philby_target}\t#{@philby_source}\t#{@philby_log}';
   return paneList(format).split('\n').flatMap(line=>{
-    const [session,owner,window,pane,view,name,target,source]=line.split('\t');
-    return session==='philby' && owner===id && pane===view && name ? [{name,window,pane,target,source,log:paneLog(id,name)}] : [];
+    const [session,owner,window,pane,view,name,target,source,log]=line.split('\t');
+    return session==='philby' && owner===id && pane===view && name ? [{name,window,pane,target,source,log:log || null}] : [];
   });
 }
-export function startPane(id:string,name:string,target:string,source:PaneSource='frame') {
+export function startPane(id:string,name:string,target:string,source:PaneSource='frame',logging?:boolean) {
   validateFrameId(id);
   paneRecipe(name,target,source);
   const owner=ownerWindow(id);
   if(!owner) throw Error(`Frame ${id} has no agent window`);
   const views=listFramePanes(id);
   const existing=views.find(view=>view.name===name);
-  const log=paneLog(id,name);
   if(existing) {
     if(existing.target!==target || existing.source!==source) throw Error(`Pane ${name} already uses a different Make target`);
-    return {name,pane:existing.pane,log,started:false};
+    if(logging!==undefined && logging!==Boolean(existing.log)) throw Error(`Pane ${name} already uses a different logging setting`);
+    return {name,pane:existing.pane,log:existing.log,started:false};
   }
+  const log=logging===false ? null : join(paths(id).tools,'panes',name,'out.log');
   if(log) {
     for(const directory of [dirname(dirname(log)),dirname(log)]) {
       mkdirSync(directory,{recursive:true,mode:0o700});
@@ -207,6 +203,7 @@ export function startPane(id:string,name:string,target:string,source:PaneSource=
       'set-option','-w','-t',pane,'@philby_target',target,';',
       'set-option','-w','-t',pane,'@philby_source',source,';',
       'set-option','-w','-t',pane,'@philby_view',pane,';',
+      'set-option','-p','-t',pane,'@philby_log',log ?? '',';',
       'select-pane','-t',pane,'-T',name,';',
       ...(log?['pipe-pane','-O','-t',pane,`exec cat >> #{q:pane_start_path}/panes/${name}/out.log`,';']:[]),
       'wait-for','-S',channel,';','wait-for',channel+'-ready'],false,3000);
@@ -304,7 +301,7 @@ export function browserViews():BrowserView[] {
   });
 }
 export function browserSocket(name:BrowserName) {
-  return join(runtimeDir,`@b${createHash('sha256').update(`${server()}:${name}`).digest('hex').slice(0,16)}.sock`);
+  return runtimeSocket(`${server()}:${name}`,'@b');
 }
 function killBrowser(view:BrowserView) {
   if(!view.dead) {

@@ -1,10 +1,14 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import type { Provider } from '@earendil-works/pi-ai';
+import { loginProvider } from '../src/login.js';
 
 function fixture(t:TestContext) {
   const directory=mkdtempSync(join(tmpdir(),'philby-config-'));
@@ -49,17 +53,66 @@ test('standalone model runtime uses checkout configuration and credentials from 
   assert.equal(result.status,0,result.stderr);
 });
 
-test('full Pi uses the checkout directory and propagates failures',t=>{
+test('CLI login stores credentials in the checkout agent directory and propagates failures',t=>{
   const f=fixture(t);
-  const bin=join(f.directory,'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin,'npx'),`#!${process.execPath}
-console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),agent:process.env.PI_CODING_AGENT_DIR,key:process.env.PHILBY_CONFIG_TEST_KEY}));
-process.exitCode=17;
-`,{mode:0o755});
-  const launcher=fileURLToPath(new URL('../../shared/full-pi.mjs',import.meta.url));
-  const result=spawnSync(process.execPath,[launcher],{cwd:f.cwd,env:{...f.env,PATH:`${bin}${delimiter}${f.env.PATH || ''}`},encoding:'utf8',timeout:15000});
-  assert.ifError(result.error);
-  assert.equal(result.status,17,result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout),{args:['--no-install','pi'],cwd:f.root,agent:f.agent,key:'checkout-environment-key'});
+  const cli=fileURLToPath(new URL('../src/cli.js',import.meta.url));
+  const saved=spawnSync(process.execPath,[cli,'login'],{
+    cwd:f.cwd,
+    env:{...f.env,PROVIDER:'anthropic',AUTH:'api_key'},
+    input:'test-api-key-123\n',
+    encoding:'utf8',
+    timeout:15000,
+  });
+  assert.ifError(saved.error);
+  assert.equal(saved.status,0,saved.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.agent,'auth.json'),'utf8')).anthropic,{type:'api_key',key:'test-api-key-123'});
+  const missing=spawnSync(process.execPath,[cli,'login'],{
+    cwd:f.cwd,
+    env:{...f.env,PROVIDER:'nonexistent-provider'},
+    encoding:'utf8',
+    timeout:15000,
+  });
+  assert.ifError(missing.error);
+  assert.notEqual(missing.status,0);
+  assert.match(missing.stderr,/Unknown provider: nonexistent-provider/);
+});
+
+test('loginProvider supports interactive OAuth prompts, events and device IDs',async t=>{
+  const f=fixture(t);
+  const authPath=join(f.agent,'auth.json');
+  const runtime=await ModelRuntime.create({authPath,modelsPath:null,refreshOnCreate:false});
+  const captured:{deviceId?:string;selected?:string;code?:string}={};
+  const provider:Provider={
+    id:'test-oauth',
+    name:'Test OAuth',
+    auth:{
+      oauth:{
+        name:'Test OAuth Account',
+        async login(interaction,options) {
+          captured.deviceId=options?.getDeviceId?.();
+          interaction.notify({type:'auth_url',url:'https://example.test/auth',instructions:'Approve access'});
+          interaction.notify({type:'device_code',verificationUri:'https://example.test/device',userCode:'ABCD-1234'});
+          captured.selected=await interaction.prompt({type:'select',message:'Choose workspace',options:[{id:'ws-1',label:'Primary'},{id:'ws-2',label:'Secondary'}]});
+          captured.code=await interaction.prompt({type:'manual_code',message:'Paste code'});
+          return {type:'oauth',access:'access-token',refresh:'refresh-token',expires:Date.now()+60_000};
+        },
+        async refresh(credential) {return credential;},
+        async toAuth(credential) {return {apiKey:credential.access};},
+      },
+    },
+    getModels() {return [];},
+    stream() {throw Error('unused');},
+    streamSimple() {throw Error('unused');},
+  };
+  runtime.registerNativeProvider(provider);
+  const input=new PassThrough();
+  const output=new PassThrough();
+  let printed='';
+  output.on('data',chunk=>{printed+=String(chunk);});
+  input.end('2\ncode-xyz\n');
+  await loginProvider({runtime,provider:'test-oauth',input,output,authPath,getDeviceId:()=>'device-42'});
+  assert.deepEqual(captured,{deviceId:'device-42',selected:'ws-2',code:'code-xyz'});
+  assert.match(printed,/https:\/\/example\.test\/auth/);
+  assert.match(printed,/ABCD-1234/);
+  assert.equal(JSON.parse(readFileSync(authPath,'utf8'))['test-oauth']?.access,'access-token');
 });

@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'
 const guidance=readFileSync(new URL('../../FRAME.md',import.meta.url),'utf8').trim();
 writeFileSync(join(directory,'FRAME.md'),guidance);
 cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','frame'),{recursive:true});
+const defaultScope=readFileSync(new URL('../../shared/frame/SCOPE.md',import.meta.url),'utf8');
 const sharedMakefile=readFileSync(new URL('../../shared/Makefile',import.meta.url),'utf8');
 writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
 cpSync(new URL('../../shared/frame.env.schema',import.meta.url),join(directory,'shared','frame.env.schema'));
@@ -28,6 +29,18 @@ function fixture(responses: Parameters<ReturnType<typeof fauxProvider>['setRespo
   const faux=fauxProvider({provider:'test',models:[{id:'test'}],tokensPerSecond:speed});
   faux.setResponses(responses);const models=createModels();models.setProvider(faux.provider);return {models,faux};
 }
+test('a new frame owns an uncommitted local repository and preserves its ignore file on reopen',()=>{
+  const {tools}=prepare('frame-git');
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:tools,encoding:'utf8'}).trimEnd();
+  assert.equal(git('rev-parse','--show-prefix'),'');
+  assert.equal(git('for-each-ref'),'');
+  assert.equal(git('remote'),'');
+  assert.equal(git('ls-files'),'');
+  assert.equal(git('check-ignore','.state/durable.sqlite','panes/lg/out.log','.env','transcripts/call.txt','SCOPE.md','wiki/pages/index.md','Makefile'),'.state/durable.sqlite\npanes/lg/out.log\n.env\ntranscripts/call.txt');
+  writeFileSync(join(tools,'.gitignore'),'operator-rule\n');
+  prepare('frame-git');
+  assert.equal(readFileSync(join(tools,'.gitignore'),'utf8'),'operator-rule\n');
+});
 async function until(fn:()=>Promise<boolean>|boolean) {for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Timed out');}
 function runCli(command:string,environment:NodeJS.ProcessEnv) {
   return new Promise<{code:number|null;stdout:string;stderr:string}>((resolve,reject)=>{
@@ -474,7 +487,7 @@ test('reopening with selected sources and memory adds only their current referen
 });
 test('frame scope survives compaction and loads independently on reopening',async()=>{
   const a=prepare('instructions-a'),b=prepare('instructions-b');
-  assert.equal(readFileSync(join(a.tools,'SCOPE.md'),'utf8'),'');
+  assert.equal(readFileSync(join(a.tools,'SCOPE.md'),'utf8'),defaultScope);
   writeFileSync(join(directory,'AGENTS.md'),'root-only-instructions');
   writeFileSync(join(a.tools,'SCOPE.md'),'alpha-only-instructions');
   writeFileSync(join(b.tools,'SCOPE.md'),'beta-only-instructions');

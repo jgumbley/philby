@@ -1,8 +1,9 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createModels, fauxProvider, type Context, type OAuthCredential } from '@earendil-works/pi-ai';
 import { ModelRuntime, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { configuredModels, models, modelChoices, modelScope, refreshModels } from '../src/models.js';
@@ -177,11 +178,21 @@ test('invalid upstream configuration remains diagnostic and explicit selection f
   await assert.rejects(models(`test-local/${localModel.id}`,{...options,env:{}}),/unavailable/i);
 });
 
-test('deterministic development models need no production configuration',async()=>{
-  const config=await models(undefined,{modelsPath:null,env:{PHILBY_TEST_PROVIDER:'1'}});
-  assert.deepEqual(config.model,{provider:'test',modelId:'test'});
-  assert.deepEqual((await modelChoices(config.models)).map(({provider,modelId,label})=>({provider,modelId,label})),[
-    {provider:'test',modelId:'test',label:'Test'},
-    {provider:'test',modelId:'test-alternate',label:'Test alternate'},
-  ]);
+test('deterministic development models need no production configuration',t=>{
+  const directory=mkdtempSync(join(tmpdir(),'philby-dev-models-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  copyFileSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
+  const module=new URL('../src/models.js',import.meta.url).href;
+  const result=spawnSync(process.execPath,['--input-type=module','--eval',`
+    import assert from 'node:assert/strict';
+    import { models, modelChoices } from ${JSON.stringify(module)};
+    const config=await models(undefined,{modelsPath:null,env:{PHILBY_TEST_PROVIDER:'1'}});
+    assert.deepEqual(config.model,{provider:'test',modelId:'test'});
+    assert.deepEqual((await modelChoices(config.models)).map(({provider,modelId,label})=>({provider,modelId,label})),[
+      {provider:'test',modelId:'test',label:'Test'},
+      {provider:'test',modelId:'test-alternate',label:'Test alternate'},
+    ]);
+  `],{env:{PATH:process.env.PATH,PHILBY_ROOT:directory,PI_OFFLINE:'1'},encoding:'utf8',timeout:15000});
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
 });

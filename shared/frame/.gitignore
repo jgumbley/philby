@@ -2,3 +2,10 @@
 .env
 .env.*
 !.env.schema
+/panes/
+/transcripts/
+/client-inputs/
+/tmp/
+.venv/
+node_modules/
+*.key

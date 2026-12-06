@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, writeFileSync, mkdtempSync, cpSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -9,7 +10,9 @@ export { root };
 if(process.env.PHILBY_HOME) throw Error('PHILBY_HOME is no longer supported; use PHILBY_FRAMES_DIR for complete frame directories');
 if(process.env.PHILBY_PANES_DIR) throw Error('PHILBY_PANES_DIR was renamed to PHILBY_FRAMES_DIR; migrate the directory with env -u PHILBY_PANES_DIR INPUT=old-directory node dist/src/cli.js migrate');
 export const framesRoot = resolve(process.env.PHILBY_FRAMES_DIR || join(root,'frames'));
-export const runtimeDir = join(tmpdir(), `philby-${process.getuid!()}-${createHash('sha256').update(framesRoot).digest('hex').slice(0,16)}`);
+export const shortHash = (value: string, length = 16) => createHash('sha256').update(value).digest('hex').slice(0, length);
+export const runtimeDir = join(tmpdir(), `philby-${process.getuid!()}-${shortHash(framesRoot)}`);
+export const runtimeSocket = (key: string, prefix = '') => join(runtimeDir, `${prefix}${shortHash(key)}.sock`);
 export function validateFrameId(value: string) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(value) || value.length > 64) throw Error('Frame ID must be 1–64 lowercase letters, digits or hyphens, beginning with a letter or digit');
   return value;
@@ -22,7 +25,7 @@ export function paths(id: string) {
   const tools = join(framesRoot, id);
   const state = join(tools, '.state');
   const socketDir = runtimeDir;
-  return { state, tools, socketDir, socket: join(socketDir, `${id}.sock`) };
+  return { state, tools, socketDir, socket: runtimeSocket(id) };
 }
 export function lastUsed(id: string) {
   const {state}=paths(id);
@@ -40,6 +43,7 @@ export function prepare(id: string) {
     const staging=mkdtempSync(join(framesRoot,'.creating-'));
     try {
       cpSync(join(root,'shared','frame'),staging,{recursive:true});
+      execFileSync('git',['--git-dir=.git','init','--quiet'],{cwd:staging});
       renameSync(staging,p.tools);
     } finally {rmSync(staging,{recursive:true,force:true});}
   }

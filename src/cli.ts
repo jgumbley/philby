@@ -6,6 +6,7 @@ import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
 import { migrateFrames } from './migration.js';
+import { loginProvider } from './login.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
 import { Frame, capture, ctx, migrateFrameSettings } from './frame.js';
@@ -40,6 +41,7 @@ async function cleanup(current?:Frame) {
 async function main() {
   const command=process.argv[2] || 'open';const destination=process.argv[3] || process.env.id;
   if(command==='config-lint') {console.log('Instance configuration valid.');return;}
+  if(command==='login') return loginProvider({provider:process.argv[3] || process.env.PROVIDER,auth:process.env.AUTH});
   if(command==='migrate') {
     console.log(JSON.stringify(migrateFrames(process.env.INPUT || join(root,'panes'),framesRoot),null,2));
     console.log('Reopen migrated frames before further work; existing processes retain their old paths.');
@@ -105,7 +107,11 @@ async function main() {
     try {console.log(JSON.stringify(await capture(await h.root(ctx),process.env.ALL==='1'),null,2));}finally{await h.close(ctx);release();}return;
   }
   const op:Record<string,unknown>={op:command==='new-session'?'new':command};
-  if(command==='pane-start') Object.assign(op,{name:process.env.PANE,target:process.env.TARGET,source:process.env.PANE_SOURCE || 'frame'});
+  if(command==='pane-start') {
+    const logging=process.env.PANE_LOG;
+    if(logging && logging!=='0' && logging!=='1') throw Error('Supply PANE_LOG=0 or PANE_LOG=1');
+    Object.assign(op,{name:process.env.PANE,target:process.env.TARGET,source:process.env.PANE_SOURCE || 'frame',logging:logging ? logging==='1' : undefined});
+  }
   if(command==='pane-list' || command==='pane-stop') {
     const panes:ReturnType<typeof listFramePanes>=await request(id,{op:'pane-list'});
     const display=panes.map(pane=>{

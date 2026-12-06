@@ -377,14 +377,24 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
       ].join('\n'));
     }
     const review=await activePane();
-    for(const name of ['wiki','btop']) {
-      const view=await start('research',name,'quick');
+    for(const [name,command] of [['lg','lg'],['btop','btop'],['wiki','wiki-pane']]) {
+      const view=JSON.parse(await make('-C','shared',command,'id=research','PANE_LOG=1'));
       assert.equal(view.log,null);
-      await until(async()=>(await tmux('capture-pane','-p','-t',view.pane)).includes('IMMEDIATE'));
+      assert.equal(JSON.parse(await paneCommand('list','research'))[0].log,null);
       assert.equal((await tmux('display-message','-p','-t',view.pane,'#{pane_pipe}')).trim(),'0');
       assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'research','panes',name,'out.log')),false);
       await paneCommand('stop','research',`PANE=${name}`);
     }
+    await assert.rejects(paneCommand('start','research','PANE=wiki','TARGET=quick','PANE_LOG=no'),/PANE_LOG/);
+    const quiet=JSON.parse(await paneCommand('start','research','PANE=custom','TARGET=quick','PANE_LOG=0'));
+    await until(async()=>(await tmux('capture-pane','-p','-t',quiet.pane)).includes('IMMEDIATE'));
+    assert.equal(quiet.log,null);
+    assert.equal((await start('research','custom','quick')).log,null);
+    await assert.rejects(paneCommand('start','research','PANE=custom','TARGET=quick','PANE_LOG=1'),/different logging setting/);
+    await paneCommand('stop','research','PANE=custom');
+    const logged=JSON.parse(await paneCommand('start','research','PANE=wiki','TARGET=quick','PANE_LOG=1'));
+    await until(async()=>log(logged.log).includes('IMMEDIATE'));
+    await paneCommand('stop','research','PANE=wiki');
     const launches=await Promise.all([start('research','monitor'),start('research','monitor')]);
     const monitor=launches[0];
     assert.equal(monitor.pane,launches[1].pane);
@@ -603,8 +613,8 @@ test('native model shortlist toggles all models, cancels locally and preserves s
     await tmux('send-keys','-t','philby:alpha','Tab');
     await until(async()=> /→\s+test-alternate/.test(await screen()));
     await tmux('send-keys','-t','philby:alpha','Enter');
-    await until(async()=> /^alpha\s+test-alternate\s+ready/m.test(await screen()));
-    assert.match(await screen(),/Model set to test-alternate/);
+    await until(async()=> (await screen()).includes('Model set to test-alternate'));
+    assert.match(await screen(),/^alpha\s+test-alternate\s+ready/m);
     assert.deepEqual(JSON.parse(await cli('capture','alpha')),before);
     await cli('close','alpha');
     await make('id=alpha');

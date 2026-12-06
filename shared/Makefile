@@ -22,10 +22,11 @@ select-target:
 	@echo 'Supply a shared target' >&2; exit 1
 
 .PHONY: pane-start pane-list pane-stop
-export PANE TARGET PANE_SOURCE
+export PANE TARGET PANE_SOURCE PANE_LOG
 pane-start pane-stop: override PANE := $(value PANE)
 pane-start: override TARGET := $(value TARGET)
 pane-start: override PANE_SOURCE := $(value PANE_SOURCE)
+pane-start: override PANE_LOG := $(value PANE_LOG)
 pane-start pane-list pane-stop: override MAKEOVERRIDES :=
 pane-start pane-list pane-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
@@ -49,9 +50,11 @@ edit:
 	@unset FILE; $(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/edit.js"
 
-.PHONY: wiki-pane wiki-publish
+.PHONY: lg btop wiki-pane wiki-publish
+lg btop:
+	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=$@ TARGET=$@-view PANE_SOURCE=shared PANE_LOG=0
 wiki-pane:
-	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared
+	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared PANE_LOG=0
 
 override export GRAPH_ROOT := $(value GRAPH_ROOT)
 override export CHANGE := $(value CHANGE)

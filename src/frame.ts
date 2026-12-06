@@ -181,7 +181,8 @@ export class Frame {
       case 'pane-start': {
         if(typeof c.name!=='string' || typeof c.target!=='string') throw Error('Supply PANE=<name> and TARGET=<make-target>');
         if(c.source!=='frame' && c.source!=='shared') throw Error('Pane targets must come from the frame or shared Makefile');
-        const receipt=startPane(this.id,c.name,c.target,c.source);
+        if(c.logging!==undefined && typeof c.logging!=='boolean') throw Error('Pane logging must be a boolean');
+        const receipt=startPane(this.id,c.name,c.target,c.source,c.logging);
         this.hasLaunchedPanes=true;
         return receipt;
       }

@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -16,7 +15,7 @@ async function main() {
   const id=process.env.id || process.env.PHILBY_FRAME;
   if(!id) throw Error('Run edit from a frame or supply id=<frame>');
   if(!process.env.FILE) throw Error('Supply FILE=<path>');
-  const {paths}=await import('./store.js');
+  const {paths,shortHash}=await import('./store.js');
   const {request}=await import('./ipc.js');
   const {showEditorPane}=await import('../tmux/index.js');
   const path=resolve(paths(id).tools,process.env.FILE);
@@ -24,7 +23,7 @@ async function main() {
   if(stat && !stat.isFile()) throw Error(`Expected a file: ${path}`);
   const file=stat ? realpathSync(path) : join(realpathSync(dirname(path)),basename(path));
   const label=basename(file).toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,46).replace(/^-|-$/g,'') || 'file';
-  const hash=createHash('sha256').update(file).digest('hex').slice(0,12);
+  const hash=shortHash(file,12);
   const target='edit-file-'+Buffer.from(file).toString('base64url');
   const pane=await request(id,{op:'pane-start',name:`edit-${label}-${hash}`,source:'shared',target});
   const name=basename(file);

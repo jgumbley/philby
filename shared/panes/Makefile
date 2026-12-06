@@ -1,6 +1,6 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))../Makefile
 
-.PHONY: transcribe-record wiki-pane-view
+.PHONY: transcribe-record wiki-pane-view lg-view btop-view
 ifeq ($(MAKECMDGOALS),transcribe-record)
 include $(ROOT)/platform.mk
 endif
@@ -12,6 +12,11 @@ else
 endif
 wiki-pane-view:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/graphwiki/Makefile" $@
+lg-view:
+	@test -e .git || { echo 'This frame has no Git repository' >&2; exit 1; }
+	@exec lazygit
+btop-view:
+	@exec btop
 
 .PHONY: edit-force
 export EDIT_PATH
