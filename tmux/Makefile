@@ -2,11 +2,11 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
-.PHONY: help deps build units acceptance test
+.PHONY: help build units acceptance test
 help:
-	@echo 'deps / build — use the shared Philby TypeScript project'
+	@echo 'build — use the shared Philby TypeScript project'
 	@echo 'test — validate tmux frames, selection, terminal input, persistence and shutdown'
-deps build:
+build:
 	@$(MAKE) --no-print-directory -C "$(ROOT)" $@
 UNIT_TESTS := test/kitty.test.ts test/pane-recipes.test.ts
 units: build

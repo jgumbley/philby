@@ -4,7 +4,7 @@ SHELL := /bin/bash
 include platform.mk
 include shared/graphwiki/clipboard.mk
 export id PHILBY_DETACHED
-.PHONY: run window deps deps-update build config-lint lint units test acceptance digest ingest quit cleanup
+.PHONY: run window build config-lint lint units test acceptance digest ingest quit cleanup clean
 define success
 	@exec >&2; \
 	printf '\033[32m\n'; \
@@ -14,18 +14,11 @@ define success
 	printf '%s > \033[33m%s\033[0m accomplished\n' "$$1" '$@'; \
 	printf '\033[90m{{{ %s | user=%s | host=%s | procid=%s | parentproc=%s }}}\033[0m\n\033[0m' "$$(date +%Y-%m-%d_%H:%M:%S)" "$$(whoami)" "$$(hostname)" "$$$$" "$$PPID"
 endef
-node_modules/.package-lock.json: package.json package-lock.json
-	npm ci
+node_modules/: package.json
+	npm install --no-package-lock
+	@touch node_modules
 
-
-deps: node_modules/.package-lock.json
-
-deps-update:
-	npm update --package-lock-only
-	npm install --package-lock-only
-	$(MAKE) -B deps
-
-dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.json package.json package-lock.json node_modules/.package-lock.json
+dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.json package.json node_modules/
 	rm -rf dist/src dist/test dist/tmux
 	npm run build
 	@touch dist/.built
@@ -44,7 +37,7 @@ run: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js open
 window quit cleanup: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
-lint: deps
+lint: node_modules/
 	@npm run lint
 	@$(MAKE) --no-print-directory -C shared/browser lint
 	@$(MAKE) --no-print-directory -C shared/ocr lint
@@ -73,4 +66,7 @@ digest:
 	$(success)
 ingest:
 	$(copy_digest)
+	$(success)
+clean:
+	rm -rf node_modules dist shared/browser/dist package-lock.json
 	$(success)

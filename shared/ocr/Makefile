@@ -7,17 +7,17 @@ override INPUT := $(value INPUT)
 override OUTPUT := $(value OUTPUT)
 export INPUT OUTPUT
 override MAKEOVERRIDES :=
-.PHONY: help deps run diagnose lint test
+.PHONY: help run diagnose lint test
 help:
 	@echo 'run INPUT=local.pdf|png|jpg|jpeg [OUTPUT=new.txt] — extract English text with Scribe.js'
 	@echo 'Prints text with form-feed page separators; OUTPUT saves it without overwriting an existing file'
 	@echo 'diagnose — check Node, native rendering and bundled English language data'
 	@echo 'lint test — validate the shared OCR tool with temporary documents'
-deps:
-	@$(MAKE) --no-print-directory -s -C "$(ROOT)" deps >&2
-run diagnose: deps
+$(ROOT)/node_modules/: $(ROOT)/package.json
+	@$(MAKE) --no-print-directory -s -C "$(ROOT)" node_modules/ >&2
+run diagnose: $(ROOT)/node_modules/
 	@node "$(MODULE)/ocr.mjs" $@
-lint: deps
+lint: $(ROOT)/node_modules/
 	@node --check "$(MODULE)/ocr.mjs"
-test: deps
+test: $(ROOT)/node_modules/
 	@node --test "$(MODULE)"/test/*.test.mjs
