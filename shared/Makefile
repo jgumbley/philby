@@ -32,14 +32,18 @@ pane-start pane-list pane-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/cli.js" $@
 
-ifeq ($(MAKECMDGOALS),search)
+ifneq ($(filter search history,$(MAKECMDGOALS)),)
 MAKEFLAGS += --no-print-directory
 endif
-.PHONY: search
+.PHONY: search history
 search: override MAKEOVERRIDES :=
 search:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build >&2
 	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/cli.js" search
+history: override MAKEOVERRIDES :=
+history:
+	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build >&2
+	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/history.js"
 
 override FILE := $(value FILE)
 export FILE
