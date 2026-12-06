@@ -63,9 +63,9 @@ test('frame schemas validate inherited requirements and their own stronger overr
   assert.equal(resolved.PORT,'9000');
 });
 
-test('frame environment rejects reserved identities and managed settings',t=>{
+test('frame environment rejects reserved identities',t=>{
   const f=fixture(t);
-  for(const key of ['PHILBY_ROOT','PHILBY_FRAMES_DIR','PHILBY_FRAME','PI_CODING_AGENT_DIR','FRAME_MODEL','FRAME_THINKING_LEVEL','FRAME_MEMORY','FRAME_TOOL_SOURCES']) {
+  for(const key of ['PHILBY_ROOT','PHILBY_FRAMES_DIR','PHILBY_FRAME','PI_CODING_AGENT_DIR']) {
     writeFileSync(join(f.one,'.env'),`${key}=forbidden\n`);
     const output=execute(frame(f.one,'one',f.frames),f.env);
     assert.notEqual(output.status,0,key);

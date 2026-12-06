@@ -19,9 +19,8 @@ cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','fr
 const defaultScope=readFileSync(new URL('../../shared/frame/SCOPE.md',import.meta.url),'utf8');
 const sharedMakefile=readFileSync(new URL('../../shared/Makefile',import.meta.url),'utf8');
 writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
-cpSync(new URL('../../shared/frame.env.schema',import.meta.url),join(directory,'shared','frame.env.schema'));
 const {Frame,Memory,ctx,migrateFrameSettings}=await import('../src/frame.js');
-const {readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
+const {frameSettingsPath,readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
 const {paths,prepare}=await import('../src/store.js');
 const {request}=await import('../src/ipc.js');
 const model={provider:'test',modelId:'test'};
@@ -98,7 +97,7 @@ test('an unavailable new-frame default leaves no saved root conversation',async(
   const configured=fixture();
   await assert.rejects(Frame.open('invalid-default',configured.models,()=>({provider:'missing',modelId:'unavailable'})),/Model unavailable: missing\/unavailable/);
   assert.equal(existsSync(join(paths('invalid-default').state,'durable.sqlite')),false);
-  assert.equal(existsSync(join(paths('invalid-default').tools,'frame.env')),false);
+  assert.equal(existsSync(frameSettingsPath(paths('invalid-default').tools)),false);
   const reopened=await Frame.open('invalid-default',configured.models,()=>model);
   try {assert.deepEqual((await reopened.conversation.agent(ctx)).model,model);}
   finally{await reopened.close();}
@@ -114,8 +113,8 @@ test('edited frame settings control reopening without replacing saved history or
   assert.equal((await (await p.conversation.submit({type:'input',content:'retained history'},ctx)).wait(ctx)).status,'done');
   const history=await p.operation({op:'capture'});
   await p.close();
-  const file=join(paths(p.id).tools,'frame.env');
-  const source='FRAME_MODEL=test/owner/alternate\nFRAME_THINKING_LEVEL=high\n';
+  const file=frameSettingsPath(paths(p.id).tools);
+  const source=JSON.stringify({model:'test/owner/alternate',thinkingLevel:'high'},null,2)+'\n';
   writeFileSync(file,source);
   const reopened=await Frame.open(p.id,models,()=>{throw Error('new-frame default must not be evaluated');});
   try {
@@ -139,15 +138,16 @@ test('closed frame settings migration needs no provider and preserves the saved 
   await assert.rejects(migrateFrameSettings(p.id),/already running/);
   await p.close();
   const tools=paths(p.id).tools;
-  rmSync(join(tools,'frame.env'));
+  const file=frameSettingsPath(tools);
+  rmSync(file);
   rmSync(join(tools,'.env.schema'));
   await assert.rejects(Frame.open(p.id,f.models,()=>{throw Error('migration must use the saved selection');}),/frame-config-migrate/);
-  assert.equal(existsSync(join(tools,'frame.env')),false);
+  assert.equal(existsSync(file),false);
   assert.deepEqual(await migrateFrameSettings(p.id),{id:p.id,migrated:true});
   assert.deepEqual(readFrameSettings(tools),{model,thinkingLevel:'high'});
-  const source=readFileSync(join(tools,'frame.env'),'utf8');
+  const source=readFileSync(file,'utf8');
   assert.deepEqual(await migrateFrameSettings(p.id),{id:p.id,migrated:false});
-  assert.equal(readFileSync(join(tools,'frame.env'),'utf8'),source);
+  assert.equal(readFileSync(file,'utf8'),source);
   assert.equal(f.faux.state.callCount,1);
   const reopened=await Frame.open(p.id,f.models,()=>{throw Error('migrated frame must not use default');});
   try {
@@ -163,11 +163,11 @@ test('invalid saved frame configuration fails without replacing the store or ret
   const id=p.conversation.id;
   await p.operation({op:'memory',field:'notes',content:'must survive invalid settings'});
   await p.close();
-  const tools=paths(p.id).tools,file=join(tools,'frame.env'),schema=join(tools,'.env.schema');
+  const tools=paths(p.id).tools,file=frameSettingsPath(tools),schema=join(tools,'.env.schema');
   const original=readFileSync(file,'utf8'),originalSchema=readFileSync(schema,'utf8');
-  writeFileSync(file,'FRAME_MODEL=secret-invalid-marker\n');
-  await assert.rejects(Frame.open(p.id,f.models,model),error=>error instanceof Error && /invalid/.test(error.message) && !error.message.includes('secret-invalid-marker'));
-  assert.equal(readFileSync(file,'utf8'),'FRAME_MODEL=secret-invalid-marker\n');
+  writeFileSync(file,JSON.stringify({model:'secret-invalid-marker'}));
+  await assert.rejects(Frame.open(p.id,f.models,model),error=>error instanceof Error && /invalid/i.test(error.message) && !error.message.includes('secret-invalid-marker'));
+  assert.equal(readFileSync(file,'utf8'),JSON.stringify({model:'secret-invalid-marker'}));
   writeFileSync(file,original);
   rmSync(schema);
   await assert.rejects(Frame.open(p.id,f.models,model),/schema|missing/i);
@@ -182,12 +182,12 @@ test('invalid saved frame configuration fails without replacing the store or ret
 });
 test('failed settings writes leave the runtime and saved selection unchanged',async t=>{
   const p=await Frame.open('settings-write-failure',fixture().models,model);
-  const tools=paths(p.id).tools,original=readFileSync(join(tools,'frame.env'),'utf8');
+  const tools=paths(p.id).tools,file=frameSettingsPath(tools),original=readFileSync(file,'utf8');
   const rename=t.mock.method(fs,'renameSync',()=>{throw Error('injected settings write failure');});
   syncBuiltinESMExports();
   try {
     await assert.rejects(p.operation({op:'thinking',level:'high'}),/injected settings write failure/);
-    assert.equal(readFileSync(join(tools,'frame.env'),'utf8'),original);
+    assert.equal(readFileSync(file,'utf8'),original);
     assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'off');
     assert.equal(p.closing,false);
   } finally {
@@ -429,7 +429,7 @@ test('model-only frames receive the shared Makefile and four native tools while 
   const p=await Frame.open('minimal-context',f.models,model);
   try {
     const {tools}=paths(p.id);
-    assert.equal(readFileSync(join(tools,'frame.env'),'utf8'),'FRAME_MODEL="test/test"\n');
+    assert.deepEqual(JSON.parse(readFileSync(frameSettingsPath(tools),'utf8')),{model:'test/test'});
     await p.operation({op:'memory',field:'notes',content:'stored outside the prompt'});
     const result=await (await p.conversation.submit({type:'input',content:'build a target'},ctx)).wait(ctx);
     assert.equal(result.status,'done',JSON.stringify(result));
@@ -892,19 +892,19 @@ test('new validates configuration before clearing history or the current environ
     const before=await p.operation({op:'capture',all:true});
     const env=p.env;
     const tools=paths(p.id).tools;
-    const settings=readFileSync(join(tools,'frame.env'),'utf8');
+    const settingsFile=frameSettingsPath(tools);
     const scope=readFileSync(join(tools,'SCOPE.md'),'utf8');
     const invalid=[
-      {file:'frame.env',content:'FRAME_MODEL=invalid',error:/Varlock configuration is invalid/},
-      {file:'frame.env',content:'FRAME_MODEL="missing/model"\n',error:/model unavailable/},
-      {file:'frame.env',content:settings+'FRAME_TOOL_SOURCES="frame/missing.mk"\n',error:/file is missing/},
-      {file:'.env.schema',content:'# @defaultRequired=true\n\nRELOAD_REQUIRED=\n',error:/Varlock configuration is invalid/}
+      {file:settingsFile,content:JSON.stringify({model:'invalid'}),error:/Invalid frame settings/},
+      {file:settingsFile,content:JSON.stringify({model:'missing/model'}),error:/model unavailable/},
+      {file:settingsFile,content:JSON.stringify({model:'test/test',toolSources:['frame/missing.mk']}),error:/file is missing/},
+      {file:join(tools,'.env.schema'),content:'# @defaultRequired=true\n\nRELOAD_REQUIRED=\n',error:/Varlock configuration is invalid/}
     ];
     for(const item of invalid) {
-      const file=join(tools,item.file),original=readFileSync(file,'utf8');
-      writeFileSync(file,item.content);
+      const original=readFileSync(item.file,'utf8');
+      writeFileSync(item.file,item.content);
       await assert.rejects(p.operation({op:'new'}),item.error);
-      writeFileSync(file,original);
+      writeFileSync(item.file,original);
       assert.deepEqual(await p.operation({op:'capture',all:true}),before);
       assert.equal(p.env,env);
     }

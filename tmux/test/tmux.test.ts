@@ -48,11 +48,11 @@ test('configured panes use their frame environment and return only when the fram
   const open=(name:string,value?:string)=>run('make',['--no-print-directory',`id=${name}`],undefined,frameEnv(value));
   const tools=(name:string)=>join(env.PHILBY_FRAMES_DIR,name);
   for(const name of ['one','two','three']) {
-    mkdirSync(tools(name),{recursive:true});
+    mkdirSync(join(tools(name),'.state'),{recursive:true});
     writeFileSync(join(tools(name),'SCOPE.md'),'');
     writeFileSync(join(tools(name),'.env.schema'),'# @defaultRequired=false\n\n# @type=string\nLAUNCH_CONFIG=\n');
     writeFileSync(join(tools(name),'.env'),`LAUNCH_CONFIG=${name}\nPANES="probe probe"\n`);
-    writeFileSync(join(tools(name),'frame.env'),'FRAME_MODEL=test/test\n');
+    writeFileSync(join(tools(name),'.state','settings.json'),JSON.stringify({model:'test/test'}));
     writeFileSync(join(tools(name),'Makefile'),'probe:\n\t@echo FIRST-$$PHILBY_FRAME\n\t@node probe.mjs\n');
     writeFileSync(join(tools(name),'probe.mjs'),"import {writeFileSync} from 'node:fs';\nwriteFileSync('environment.json',JSON.stringify({value:process.env.PHILBY_LAUNCH_VALUE,config:process.env.LAUNCH_CONFIG,selector:process.env.id ?? null,frame:process.env.PHILBY_FRAME,pane:process.env.TMUX_PANE,root:process.env.PHILBY_ROOT,frames:process.env.PHILBY_FRAMES_DIR}));\n");
   }

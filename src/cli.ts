@@ -89,7 +89,7 @@ async function main() {
   if(command==='frame-config-lint') {
     frameEnvironment(paths(id).tools,id,framesRoot);
     const settings=readFrameSettings(paths(id).tools);
-    if(!settings) throw Error('Missing frame.env; open a new frame or run make frame-config-migrate for a saved frame');
+    if(!settings) throw Error('Missing .state/settings.json; open a new frame or run make frame-config-migrate for a saved frame');
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }

@@ -96,7 +96,7 @@ export class Frame {
     try {
       const database=join(dirs.state,'durable.sqlite');
       const saved=readFrameSettings(dirs.tools);
-      if(!saved && existsSync(database)) throw Error(`Missing frame.env; run make frame-config-migrate id=${id}`);
+      if(!saved && existsSync(database)) throw Error(`Missing .state/settings.json; run make frame-config-migrate id=${id}`);
       const environment=frameEnvironment(dirs.tools,id,framesRoot);
       if(!models) {
         applyEnvironment(environment);
@@ -152,7 +152,7 @@ export class Frame {
       if(this.closing) throw Error('Frame is closing');
       const directory=paths(this.id).tools;
       const current=readFrameSettings(directory);
-      if(!current) throw Error('Missing frame.env');
+      if(!current) throw Error('Missing .state/settings.json');
       const next=change(current);
       let published=false;
       try {
@@ -258,7 +258,7 @@ export class Frame {
         const update=this.settingsUpdate.then(async()=>{
           if(this.closing) throw Error('Frame is closing');
           const saved=readFrameSettings(paths(this.id).tools);
-          if(!saved) throw Error('Missing frame.env');
+          if(!saved) throw Error('Missing .state/settings.json');
           const configuration=frameConfiguration(this.id,this.models,saved);
           await this.conversation.abort(ctx,{background:true});
           await this.env.cleanup(ctx);

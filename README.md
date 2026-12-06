@@ -14,7 +14,7 @@ On macOS or Linux you need Node.js 22.19 or later, npm, GNU Make, Bash, and tmux
 
 A plain frame starts with Pi’s native coding tools, the prime directives, and the Make working convention from `FRAME.md`. Its own `SCOPE.md` supplies its purpose. The repository’s `AGENTS.md` guides development of Philby itself. [Frame convention](FRAME.md) · [Development guidance](AGENTS.md)
 
-Each frame has a required `frame.env`. A new one contains just the model. Add opt-ins if the agent should see references to particular Makefiles or receive saved notes in its context. Edit the file while the frame is closed, then reopen it. [Frame settings schema](shared/frame.env.schema)
+Each frame keeps its harness settings (`model`, optional `thinkingLevel`, `memory`, and `toolSources`) in `.state/settings.json`. Edit the file while the frame is closed, then reopen it. Tool environment variables belong in the frame’s `.env` and `.env.schema`.
 
 Frames build their own tools in their Makefile and receive the shared Makefile in the system prompt on open and on `/new`. The Makefiles and the scripts they delegate to define each tool’s interface. [Shared Makefile](shared/Makefile) · [Workspace controls](tmux/README.md)
 
