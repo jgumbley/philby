@@ -161,7 +161,9 @@ function ownerWindow(id:string) {
   if(row && !row[5]) identifyOwner(row[1],row[3],id);
   return row?.[1];
 }
+const paneLogBlocklist=new Set(['wiki','btop']);
 function paneLog(id:string,name:string) {
+  if(paneLogBlocklist.has(name)) return null;
   return join(paths(id).tools,'panes',paneName(name),'out.log');
 }
 export function listFramePanes(id:string) {
@@ -184,16 +186,18 @@ export function startPane(id:string,name:string,target:string,source:PaneSource=
     if(existing.target!==target || existing.source!==source) throw Error(`Pane ${name} already uses a different Make target`);
     return {name,pane:existing.pane,log,started:false};
   }
-  for(const directory of [dirname(dirname(log)),dirname(log)]) {
-    mkdirSync(directory,{recursive:true,mode:0o700});
-    if(!lstatSync(directory).isDirectory()) throw Error(`Pane directory must be a directory: ${directory}`);
+  if(log) {
+    for(const directory of [dirname(dirname(log)),dirname(log)]) {
+      mkdirSync(directory,{recursive:true,mode:0o700});
+      if(!lstatSync(directory).isDirectory()) throw Error(`Pane directory must be a directory: ${directory}`);
+    }
+    const fd=openSync(log,constants.O_APPEND|constants.O_CREAT|constants.O_WRONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+    try {
+      const stat=fstatSync(fd);
+      if(!stat.isFile() || stat.nlink!==1) throw Error(`Pane log must be a regular file with a single link: ${log}`);
+      fchmodSync(fd,0o600);
+    } finally {closeSync(fd);}
   }
-  const fd=openSync(log,constants.O_APPEND|constants.O_CREAT|constants.O_WRONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
-  try {
-    const stat=fstatSync(fd);
-    if(!stat.isFile() || stat.nlink!==1) throw Error(`Pane log must be a regular file with a single link: ${log}`);
-    fchmodSync(fd,0o600);
-  } finally {closeSync(fd);}
   const anchor=views.at(-1)?.window ?? owner;
   const channel=`philby-pane-${randomUUID()}`;
   const pane=tmux(['new-window','-adP','-F','#{pane_id}','-t',anchor,'-n',name,'-c',paths(id).tools,launch('pane-run',id,name,target,source,channel)]).stdout.trim();
@@ -204,13 +208,13 @@ export function startPane(id:string,name:string,target:string,source:PaneSource=
       'set-option','-w','-t',pane,'@philby_source',source,';',
       'set-option','-w','-t',pane,'@philby_view',pane,';',
       'select-pane','-t',pane,'-T',name,';',
-      'pipe-pane','-O','-t',pane,`exec cat >> #{q:pane_start_path}/panes/${name}/out.log`,';',
+      ...(log?['pipe-pane','-O','-t',pane,`exec cat >> #{q:pane_start_path}/panes/${name}/out.log`,';']:[]),
       'wait-for','-S',channel,';','wait-for',channel+'-ready'],false,3000);
     const error=tmux(['show-options','-pqv','-t',pane,'@philby_launch_error']).stdout.trim();
     if(error) throw Error(error);
   } catch(error) {
     tmux(['kill-window','-t',pane],true);
-    throw Error(`Could not start pane ${name}: ${error instanceof Error?error.message:error}. See ${log}`);
+    throw Error(`Could not start pane ${name}: ${error instanceof Error?error.message:error}${log?`. See ${log}`:''}`);
   }
   return {name,pane,log,started:true};
 }

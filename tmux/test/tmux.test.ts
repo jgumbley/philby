@@ -377,6 +377,14 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
       ].join('\n'));
     }
     const review=await activePane();
+    for(const name of ['wiki','btop']) {
+      const view=await start('research',name,'quick');
+      assert.equal(view.log,null);
+      await until(async()=>(await tmux('capture-pane','-p','-t',view.pane)).includes('IMMEDIATE'));
+      assert.equal((await tmux('display-message','-p','-t',view.pane,'#{pane_pipe}')).trim(),'0');
+      assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'research','panes',name,'out.log')),false);
+      await paneCommand('stop','research',`PANE=${name}`);
+    }
     const launches=await Promise.all([start('research','monitor'),start('research','monitor')]);
     const monitor=launches[0];
     assert.equal(monitor.pane,launches[1].pane);
