@@ -20,7 +20,7 @@ Each frame can use a model from one of Pi’s built-in providers or a custom pro
 
 A plain frame starts with Pi’s native coding tools, the prime directives, and the Make working convention from `FRAME.md`. Its own `SCOPE.md` supplies its purpose. The repository’s `AGENTS.md` guides development of Philby itself. [Frame convention](FRAME.md) · [Development guidance](AGENTS.md)
 
-Each frame keeps its harness settings (`model`, optional `thinkingLevel`, `memory`, and `toolSources`) in `.state/settings.json`. Edit the file while the frame is closed, then reopen it. Tool environment variables belong in the frame’s `.env` and `.env.schema`.
+Each frame keeps its harness settings (`model`, optional `thinkingLevel`, and `toolSources`) in `.state/settings.json`. Edit the file while the frame is closed, then reopen it. Tool environment variables belong in the frame’s `.env` and `.env.schema`.
 
 Shared tools let you search the web, automate browser tabs, read Google Workspace files and chats, transcribe speech, extract text from scans, and create slides. In panes you can edit files, browse the frame wiki, review Git changes, and monitor system resources.
 

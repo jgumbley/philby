@@ -22,7 +22,7 @@ Kitty must permit remote control (`allow_remote_control yes` in its configuratio
 
 Each new frame or selector receives the invoking command's environment, then loads its Varlock configuration. An older tmux server's environment does not supply configuration values. Launch environments travel through private files in the runtime directory, with directory mode `0700` and file mode `0600`; secrets are never placed in tmux commands or command arguments. The navigation binding reuses its launch file until the next invocation replaces the binding. `quit` and `cleanup` remove this server's launch files after stopping it. Frame configuration values are not forwarded as invocation overrides when opening another frame.
 
-Use `/quit` from any agent frame, or `make quit` from a shell. Confirm with `y` to gracefully close every frame and the Philby tmux workspace, preserving conversations, memory, queued work, checks and tools. `make cleanup` provides noninteractive closure. After quitting, run `make` to choose a saved frame or `make id=...` to resume it directly.
+Use `/quit` from any agent frame, or `make quit` from a shell. Confirm with `y` to gracefully close every frame and the Philby tmux workspace, preserving conversations, queued work, checks and tools. `make cleanup` provides noninteractive closure. After quitting, run `make` to choose a saved frame or `make id=...` to resume it directly.
 
 The root test target includes this module’s integration suite. The tests use deterministic providers, temporary state and isolated tmux servers; they do not call paid models or use the live workspace. Terminal tests use util-linux `script` on Linux and the system `script` on macOS, selecting arguments by platform. Other platforms fail explicitly.
 

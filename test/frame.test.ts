@@ -19,7 +19,7 @@ cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','fr
 const defaultScope=readFileSync(new URL('../../shared/frame/SCOPE.md',import.meta.url),'utf8');
 const sharedMakefile=readFileSync(new URL('../../shared/Makefile',import.meta.url),'utf8');
 writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
-const {Frame,Memory,ctx}=await import('../src/frame.js');
+const {Frame,ctx}=await import('../src/frame.js');
 const {frameSettingsPath,readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
 const {paths,prepare}=await import('../src/store.js');
 const {request}=await import('../src/ipc.js');
@@ -44,7 +44,8 @@ test('a missing saved provider fails without replacing the conversation or retai
   const configured=fixture();
   const p=await Frame.open('missing-provider',configured.models,model);
   const id=p.conversation.id;
-  await p.operation({op:'memory',field:'notes',content:'Keep the saved provider selection'});
+  assert.equal((await (await p.conversation.submit({type:'input',content:'Keep the saved provider selection'},ctx)).wait(ctx)).status,'done');
+  const history=(await p.conversation.context(ctx)).messages;
   await p.close();
   const empty=createModels();
   await assert.rejects(Frame.open('missing-provider',empty,{provider:'replacement',modelId:'other'}),/Saved model unavailable: test\/test/);
@@ -52,14 +53,13 @@ test('a missing saved provider fails without replacing the conversation or retai
   try {
     assert.equal(reopened.conversation.id,id);
     assert.deepEqual((await reopened.conversation.agent(ctx)).model,model);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'Keep the saved provider selection');
+    assert.deepEqual((await reopened.conversation.context(ctx)).messages,history);
   }finally{await reopened.close();}
 });
 test('reopening uses the saved model and history without evaluating the new-frame default',async()=>{
   const configured=fixture();
   const p=await Frame.open('lazy-default',configured.models,model);
   const id=p.conversation.id;
-  await p.operation({op:'memory',field:'notes',content:'Keep this memory'});
   assert.equal((await (await p.conversation.submit({type:'input',content:'Keep this conversation'},ctx)).wait(ctx)).status,'done');
   const history=(await p.conversation.context(ctx)).messages;
   await p.close();
@@ -68,7 +68,6 @@ test('reopening uses the saved model and history without evaluating the new-fram
     assert.equal(reopened.conversation.id,id);
     assert.deepEqual((await reopened.conversation.agent(ctx)).model,model);
     assert.deepEqual((await reopened.conversation.context(ctx)).messages,history);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'Keep this memory');
   }finally{await reopened.close();}
 });
 test('an unavailable new-frame default leaves no saved root conversation',async()=>{
@@ -80,14 +79,13 @@ test('an unavailable new-frame default leaves no saved root conversation',async(
   try {assert.deepEqual((await reopened.conversation.agent(ctx)).model,model);}
   finally{await reopened.close();}
 });
-test('edited frame settings control reopening without replacing saved history or memory',async()=>{
+test('edited frame settings control reopening without replacing saved history',async()=>{
   const alternate={provider:'test',modelId:'owner/alternate'};
   const provider=fauxProvider({provider:'test',models:[{id:model.modelId},{id:alternate.modelId,reasoning:true}],tokensPerSecond:10000});
   provider.setResponses([fauxAssistantMessage('saved answer')]);
   const models=createModels();models.setProvider(provider.provider);
   const p=await Frame.open('settings-authority',models,model);
   const id=p.conversation.id;
-  await p.operation({op:'memory',field:'notes',content:'retained settings memory'});
   assert.equal((await (await p.conversation.submit({type:'input',content:'retained history'},ctx)).wait(ctx)).status,'done');
   const history=await p.operation({op:'capture'});
   await p.close();
@@ -100,7 +98,6 @@ test('edited frame settings control reopening without replacing saved history or
     assert.deepEqual((await reopened.conversation.agent(ctx)).model,alternate);
     assert.equal((await reopened.conversation.agent(ctx)).thinkingLevel,'high');
     assert.deepEqual(await reopened.operation({op:'capture'}),history);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'retained settings memory');
     assert.equal(readFileSync(file,'utf8'),source);
     assert.equal(provider.state.callCount,1);
   } finally {await reopened.close();}
@@ -118,7 +115,8 @@ test('invalid saved frame configuration fails without replacing the store or ret
   const f=fixture();
   const p=await Frame.open('settings-invalid',f.models,model);
   const id=p.conversation.id;
-  await p.operation({op:'memory',field:'notes',content:'must survive invalid settings'});
+  assert.equal((await (await p.conversation.submit({type:'input',content:'must survive invalid settings'},ctx)).wait(ctx)).status,'done');
+  const history=await p.operation({op:'capture'});
   await p.close();
   const tools=paths(p.id).tools,file=frameSettingsPath(tools),schema=join(tools,'.env.schema');
   const original=readFileSync(file,'utf8'),originalSchema=readFileSync(schema,'utf8');
@@ -134,7 +132,7 @@ test('invalid saved frame configuration fails without replacing the store or ret
   try {
     assert.equal(reopened.conversation.id,id);
     assert.deepEqual((await reopened.conversation.agent(ctx)).model,model);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'must survive invalid settings');
+    assert.deepEqual(await reopened.operation({op:'capture'}),history);
   } finally {await reopened.close();}
 });
 test('failed settings writes leave the runtime and saved selection unchanged',async t=>{
@@ -212,7 +210,7 @@ test('concurrent frame setting updates serialize without losing model changes',a
     assert.equal(provider.state.callCount,0);
   } finally {await p.close();}
 });
-test('provider switching preserves running tools, queued input, memory and the saved conversation',async()=>{
+test('provider switching preserves running tools, queued input and the saved conversation',async()=>{
   const effect=join(directory,'model-effect'),release=join(directory,'model-release');
   const alternate={provider:'second',modelId:'test-alternate'};
   const faux=fauxProvider({provider:'test',models:[{id:'test'},{id:alternate.modelId}],tokensPerSecond:10000});
@@ -228,7 +226,6 @@ test('provider switching preserves running tools, queued input, memory and the s
   const other=await Frame.open('model-other',fixture().models,model);
   try {
     const conversationId=p.conversation.id;
-    await p.operation({op:'memory',field:'notes',content:'preserved model memory'});
     assert.deepEqual((await p.conversation.agent(ctx)).model,model);
     const running=await p.conversation.submit({type:'input',content:'before switching'},ctx);
     await until(()=>existsSync(effect));
@@ -256,7 +253,6 @@ test('provider switching preserves running tools, queued input, memory and the s
     try {
       assert.equal(reopened.conversation.id,conversationId);
       assert.deepEqual((await reopened.conversation.agent(ctx)).model,alternate);
-      assert.equal((await reopened.harness.snapshot(Memory,reopened.conversation.id,ctx))?.notes,'preserved model memory');
       assert.equal((await (await reopened.conversation.submit({type:'input',content:'after reopening'},ctx)).wait(ctx)).status,'done');
       const messages=(await reopened.conversation.context(ctx)).messages;
       assert.deepEqual(messages.filter(m=>m.role==='assistant').map(m=>m.model),['test',alternate.modelId,alternate.modelId,alternate.modelId]);
@@ -388,7 +384,6 @@ test('model-only frames receive the shared Makefile and four native tools while 
   try {
     const {tools}=paths(p.id);
     assert.deepEqual(JSON.parse(readFileSync(frameSettingsPath(tools),'utf8')),{model:'test/test'});
-    await p.operation({op:'memory',field:'notes',content:'stored outside the prompt'});
     const result=await (await p.conversation.submit({type:'input',content:'build a target'},ctx)).wait(ctx);
     assert.equal(result.status,'done',JSON.stringify(result));
     assert.equal(readFileSync(join(tools,'result'),'utf8'),'verified\n');
@@ -399,20 +394,19 @@ test('model-only frames receive the shared Makefile and four native tools while 
       assert.match(request.system,/^transcribe:$/m);
       assert.doesNotMatch(request.system,/^(help|ask|reason|twitter):/m);
     }
-    assert.deepEqual(await p.operation({op:'tools'}),{shared:readFileSync(join(directory,'shared','Makefile'),'utf8'),frame:makefile});
   }finally{await p.close();}
 });
-test('reopening with selected sources and memory adds only their current references and populated fields',async()=>{
+test('reopening with selected sources adds only their current references',async()=>{
   const name='selected-context',tools=prepare(name).tools;
   const file=join(tools,'authoring.mk');
   writeFileSync(file,'secret-target-body:\n\t@true\n');
-  writeFrameSettings(tools,{model,memory:true,toolSources:['frame/authoring.mk']});
+  writeFrameSettings(tools,{model,toolSources:['frame/authoring.mk']});
   const systems:string[]=[];
   const capture=async(context:TranscriptContext)=>{
     systems.push((await providerRequest(context)).system);
     return fauxAssistantMessage('done');
   };
-  const f=fixture([capture,capture,capture]);
+  const f=fixture([capture,capture]);
   let p=await Frame.open(name,f.models,model);
   const submit=async()=>{
     const result=await (await p.conversation.submit({type:'input',content:'check current settings'},ctx)).wait(ctx);
@@ -420,27 +414,18 @@ test('reopening with selected sources and memory adds only their current referen
   };
   try {
     await submit();
-    await p.operation({op:'memory',field:'notes',content:'populated memory'});
-    await submit();
     await p.close();
     writeFrameSettings(tools,{model,toolSources:['shared/Makefile']});
     p=await Frame.open(name,f.models,model);
     await submit();
-    assert.equal(systems.length,3);
-    for(const system of systems.slice(0,2)) {
-      assert.equal(system.split(file).length,2);
-      assert.doesNotMatch(system,/secret-target-body|shared-tool|responsibilities/);
-      assert.ok(!system.includes(join(directory,'shared','Makefile')));
-    }
-    assert.doesNotMatch(systems[0],/<saved-memory>|populated memory/);
-    assert.match(systems[1],/populated memory/);
-    assert.equal(systems[2].split(sharedMakefile.trim()).length,2);
-    assert.doesNotMatch(systems[2],/<tool-sources>/);
-    assert.ok(!systems[2].includes(file));
-    assert.doesNotMatch(systems[2],/populated memory|shared-tool/);
-    const stored=(await p.conversation.context(ctx)).messages.filter(message=>message.role==='system');
-    assert.ok(stored.some(message=>JSON.stringify(message.sections ?? {}).includes('populated memory')));
-    assert.equal((await p.harness.snapshot(Memory,p.conversation.id,ctx))?.notes,'populated memory');
+    assert.equal(systems.length,2);
+    assert.equal(systems[0].split(file).length,2);
+    assert.doesNotMatch(systems[0],/secret-target-body|shared-tool/);
+    assert.ok(!systems[0].includes(join(directory,'shared','Makefile')));
+    assert.equal(systems[1].split(sharedMakefile.trim()).length,2);
+    assert.doesNotMatch(systems[1],/<tool-sources>/);
+    assert.ok(!systems[1].includes(file));
+    assert.doesNotMatch(systems[1],/shared-tool/);
   }finally{await p.close();}
 });
 test('frame scope survives compaction and loads independently on reopening',async()=>{
@@ -461,12 +446,10 @@ test('frame scope survives compaction and loads independently on reopening',asyn
   let p=await Frame.open('instructions-a',f.models,model);
   const q=await Frame.open('instructions-b',fixture([verify('beta-only-instructions')]).models,model);
   try {
-    await p.operation({op:'memory',field:'notes',content:'saved independently'});
     for(const content of ['old-history-marker','recent history '.repeat(10000)])await p.conversation.submit({type:'write',entry:{kind:'fixture',model:[{role:'user',content,timestamp:Date.now()}]}},ctx);
     const task=await p.conversation.compact(undefined,ctx);await p.harness.waitForTask(task,ctx);
     assert.ok((await p.conversation.context(ctx)).head);
     assert.equal((await (await p.conversation.submit({type:'input',content:'after compaction'},ctx)).wait(ctx)).status,'done');
-    assert.equal((await p.harness.snapshot(Memory,p.conversation.id,ctx))?.notes,'saved independently');
     writeFileSync(join(a.tools,'SCOPE.md'),'changed-alpha-instructions');
     assert.equal((await (await p.conversation.submit({type:'input',content:'same process'},ctx)).wait(ctx)).status,'done');
     assert.equal((await (await q.conversation.submit({type:'input',content:'other frame'},ctx)).wait(ctx)).status,'done');
@@ -483,16 +466,14 @@ test('unreadable instructions fail without retaining the lock',async()=>{
   const f=fixture();const p=await Frame.open('instructions-invalid',f.models,model);
   try {assert.equal(f.faux.state.callCount,0);}finally{await p.close();}
 });
-test('isolated memory, tools, durable conversation and lifetime lock',async()=>{
-  writeFrameSettings(prepare('alpha').tools,{model,memory:true});
-  const a=fixture([async context=>{assert.ok(JSON.stringify(context).includes('remember-alpha'));return fauxAssistantMessage('alpha answer');}]);
+test('isolated tools, durable conversation and lifetime lock',async()=>{
+  const a=fixture([fauxAssistantMessage('alpha answer')]);
   const b=fixture([fauxAssistantMessage('beta answer')]);
   const alpha=await Frame.open('alpha',a.models,model);const beta=await Frame.open('beta',b.models,model);
   try {
     await assert.rejects(Frame.open('alpha',a.models,model),/already running/);
-    await request('alpha',{op:'memory',field:'notes',content:'remember-alpha'});
     const sub=await alpha.conversation.submit({type:'input',content:'first'},ctx);await sub.wait(ctx);
-    assert.equal((await beta.harness.snapshot(Memory,beta.conversation.id,ctx))?.notes,'');
+    assert.doesNotMatch(JSON.stringify(await beta.operation({op:'capture'})),/alpha answer/);
     assert.notEqual(paths('alpha').tools,paths('beta').tools);
     for(const name of ['alpha','beta']) {
       const p=paths(name);assert.equal(p.state,join(p.tools,'.state'));
@@ -501,7 +482,7 @@ test('isolated memory, tools, durable conversation and lifetime lock',async()=>{
     await alpha.close();
     const result=await (await beta.conversation.submit({type:'input',content:'still here'},ctx)).wait(ctx);assert.equal(result.status,'done');
     const revived=await Frame.open('alpha',fixture().models,model);
-    try {assert.equal((await revived.harness.snapshot(Memory,revived.conversation.id,ctx))?.notes,'remember-alpha');assert.ok(JSON.stringify(await revived.operation({op:'capture'})).includes('alpha answer'));}finally{await revived.close();}
+    try {assert.ok(JSON.stringify(await revived.operation({op:'capture'})).includes('alpha answer'));}finally{await revived.close();}
   } finally {await alpha.close();await beta.close();}
 });
 test('model and thinking selection preserve opt-ins across reopening',async()=>{
@@ -509,7 +490,7 @@ test('model and thinking selection preserve opt-ins across reopening',async()=>{
   const provider=fauxProvider({provider:'test',models:[{id:model.modelId,reasoning:true},{id:alternate.modelId,reasoning:true}]});
   const models=createModels();models.setProvider(provider.provider);
   const tools=prepare(name).tools;
-  const optIns={memory:true,toolSources:['frame/Makefile']};
+  const optIns={toolSources:['frame/Makefile']};
   writeFrameSettings(tools,{model,...optIns});
   const frame=await Frame.open(name,models,model);
   const id=frame.conversation.id;
@@ -606,133 +587,6 @@ test('SIGKILL releases lifetime lock and unsafe tool intent recovers without rep
 });
 
 
-test('plan mode gates mutating tools to read-only until exited',async()=>{
-  const target=join(directory,'plan-target');
-  const f=fixture([
-    async(context:TranscriptContext)=>{
-      const sections=Object.assign({},...context.messages.filter(m=>m.role==='system').map(m=>m.sections));
-      assert.ok(JSON.stringify(sections).includes('PLAN MODE'));
-      return fauxAssistantMessage([
-        fauxToolCall('write',{path:target,content:'should not be written'}),
-        fauxToolCall('bash',{command:`echo changed >> '${target}'`}),
-        fauxToolCall('bash',{command:`cat '${join(directory,'FRAME.md')}'`}),
-        fauxToolCall('edit',{path:join(directory,'FRAME.md'),edits:[{oldText:'shared',newText:'changed'}]})
-      ],{stopReason:'toolUse'});
-    },
-    fauxAssistantMessage('plan presented')
-  ]);
-  const p=await Frame.open('plan-mode',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:true});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:true,plan:''});
-    assert.equal((await (await p.conversation.submit({type:'input',content:'design a change'},ctx)).wait(ctx)).status,'done');
-    assert.equal(existsSync(target),false);
-    assert.equal(readFileSync(join(directory,'FRAME.md'),'utf8'),guidance);
-    await p.operation({op:'plan-set',active:false,plan:'1. do the thing'});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:'1. do the thing'});
-  }finally{await p.close();}
-});
-test('plan mode blocks shell bypass attempts',async()=>{
-  const target=join(directory,'bypass-target');
-  const victim=join(directory,'victim.tmp');
-  writeFileSync(victim,'important data');
-  const f=fixture([
-    fauxAssistantMessage([
-      fauxToolCall('bash',{command:`sort -o '${target}' /dev/null`}),
-      fauxToolCall('bash',{command:`find '${directory}' -name '*.tmp' -delete`}),
-      fauxToolCall('bash',{command:`echo first\necho second > '${target}'`}),
-      fauxToolCall('read',{path:join(directory,'FRAME.md')})
-    ],{stopReason:'toolUse'}),
-    async(context:TranscriptContext)=>{
-      const last=context.messages.filter(m=>m.role==='toolResult').at(-1);
-      assert.ok(last);
-      assert.equal(last.isError,false);
-      assert.equal(last.toolName,'read');
-      assert.ok(last.content.some(block=>block.type==='text' && block.text.includes(guidance)));
-      return fauxAssistantMessage('done');
-    }
-  ]);
-  const p=await Frame.open('plan-bypass',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:true});
-    assert.equal((await (await p.conversation.submit({type:'input',content:'try bypasses'},ctx)).wait(ctx)).status,'done');
-    assert.equal(existsSync(target),false);
-    assert.equal(readFileSync(victim,'utf8'),'important data');
-  }finally{await p.close();}
-});
-test('plan mode rejects activation while work is active',async()=>{
-  const releaseFile=join(directory,'busy-release');
-  const effectFile=join(directory,'busy-effect');
-  const f=fixture([
-    fauxAssistantMessage([
-      fauxToolCall('bash',{command:`echo started >> '${effectFile}'; while [ ! -f '${releaseFile}' ]; do sleep .02; done; echo finished >> '${effectFile}'`})
-    ],{stopReason:'toolUse'}),
-    fauxAssistantMessage('work done')
-  ]);
-  const p=await Frame.open('plan-busy',f.models,model);
-  try {
-    const submission=await p.conversation.submit({type:'input',content:'slow work'},ctx);
-    await until(()=>existsSync(effectFile));
-    await assert.rejects(p.operation({op:'plan-set',active:true}),/Cannot enter plan mode while work is active/);
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:''});
-    writeFileSync(releaseFile,'go');
-    await submission.wait(ctx);
-    assert.equal(readFileSync(effectFile,'utf8'),'started\nfinished\n');
-    await p.operation({op:'plan-set',active:true});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:true,plan:''});
-  }finally{await p.close();}
-});
-test('plan mode initializes with explicit default state',async()=>{
-  const f=fixture([fauxAssistantMessage('ok')]);
-  const p=await Frame.open('plan-init',f.models,model);
-  try {
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:''});
-  }finally{await p.close();}
-});
-test('approved plan reaches model context after exit',async()=>{
-  const f=fixture([
-    async(context:TranscriptContext)=>{
-      const sections=Object.assign({},...context.messages.filter(m=>m.role==='system').map(m=>m.sections));
-      assert.ok(JSON.stringify(sections).includes('PLAN MODE'));
-      return fauxAssistantMessage('here is my plan');
-    },
-    async(context:TranscriptContext)=>{
-      const sections=Object.assign({},...context.messages.filter(m=>m.role==='system').map(m=>m.sections));
-      assert.ok(JSON.stringify(sections).includes('Approved plan:'));
-      assert.ok(JSON.stringify(sections).includes('1. implement the feature'));
-      return fauxAssistantMessage('implementing now');
-    }
-  ]);
-  const p=await Frame.open('plan-context',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:true});
-    await (await p.conversation.submit({type:'input',content:'plan something'},ctx)).wait(ctx);
-    await p.operation({op:'plan-set',active:false,plan:'1. implement the feature'});
-    await (await p.conversation.submit({type:'input',content:'go ahead'},ctx)).wait(ctx);
-  }finally{await p.close();}
-});
-test('plan persists across frame reopen',async()=>{
-  const f=fixture([fauxAssistantMessage('ok')]);
-  let p=await Frame.open('plan-persist',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:false,plan:'saved plan text'});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:'saved plan text'});
-  }finally{await p.close();}
-  p=await Frame.open('plan-persist',f.models,model);
-  try {
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:'saved plan text'});
-  }finally{await p.close();}
-});
-test('exit without replacement preserves existing plan',async()=>{
-  const f=fixture([fauxAssistantMessage('ok')]);
-  const p=await Frame.open('plan-preserve',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:false,plan:'original plan'});
-    await p.operation({op:'plan-set',active:true});
-    await p.operation({op:'plan-set',active:false});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:'original plan'});
-  }finally{await p.close();}
-});
 test('new reloads instructions, sources, settings and tool environment only at the session boundary',async()=>{
   const requests:Awaited<ReturnType<typeof providerRequest>>[]=[];
   const response=async(context:TranscriptContext)=>{
@@ -751,13 +605,12 @@ test('new reloads instructions, sources, settings and tool environment only at t
   const p=await Frame.open('reload-session',f.models,model);
   const submit=async()=>assert.equal((await (await p.conversation.submit({type:'input',content:'inspect'},ctx)).wait(ctx)).status,'done');
   try {
-    await p.operation({op:'memory',field:'notes',content:'retained reload memory'});
     await submit();
     writeFileSync(join(directory,'FRAME.md'),guidance+'\nReloaded shared instructions.');
     writeFileSync(scope,'Reloaded frame scope.');
     writeFileSync(join(directory,'shared','Makefile'),sharedMakefile+'reload-probe:\n');
     writeFileSync(join(tools,'.env'),'RELOAD_VALUE=after\n');
-    writeFrameSettings(tools,{model:alternate,memory:true,thinkingLevel:'high',toolSources:['frame/local.mk']});
+    writeFrameSettings(tools,{model:alternate,thinkingLevel:'high',toolSources:['frame/local.mk']});
     await submit();
     assert.equal(requests[0].system,requests[1].system);
     const oldEnv=p.env;
@@ -778,12 +631,11 @@ test('new reloads instructions, sources, settings and tool environment only at t
     assert.match(requests[2].system,/Reloaded shared instructions/);
     assert.match(requests[2].system,/Reloaded frame scope/);
     assert.match(requests[2].system,/reload-probe:/);
-    assert.match(requests[2].system,/retained reload memory/);
     assert.ok(requests[2].system.includes(source));
     writeFrameSettings(tools,{model});
     await p.operation({op:'new'});
     await submit();
-    assert.doesNotMatch(requests[4].system,/retained reload memory|local\.mk/);
+    assert.doesNotMatch(requests[4].system,/local\.mk/);
   }finally{writeFileSync(join(directory,'FRAME.md'),guidance);writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);await p.close();}
 });
 test('new validates configuration before clearing history or the current environment',async()=>{
@@ -835,36 +687,29 @@ test('new waits for the agent settings document before finishing the reset trans
     assert.deepEqual((await p.conversation.context(ctx)).entries.map(entry=>entry.kind),['pi.reset']);
   } finally {t.mock.restoreAll();await p.close();}
 });
-test('new session starts fresh context while preserving memory and history',async()=>{
+test('new session starts fresh context while preserving files and history',async()=>{
   const f=fixture([
     fauxAssistantMessage('first session answer'),
     async(context:TranscriptContext)=>{
       const supplied=JSON.stringify(context);
       assert.ok(!supplied.includes('first question'));
-      assert.ok(!supplied.includes('old approved plan'));
-      assert.ok(supplied.includes('important memory'));
       return fauxAssistantMessage('second session answer');
     }
   ]);
-  writeFrameSettings(prepare('new-session').tools,{model,memory:true});
   const p=await Frame.open('new-session',f.models,model);
   try {
     const conversationId=p.conversation.id;
     const file=join(paths('new-session').tools,'kept.txt');
     writeFileSync(file,'saved work');
-    await p.operation({op:'memory',field:'notes',content:'important memory'});
     const agent=await p.conversation.agent(ctx);
     await (await p.conversation.submit({type:'input',content:'first question'},ctx)).wait(ctx);
     await p.conversation.commit(async tx=>{for(let i=0;i<105;i++)await tx.appendEntry(p.conversation.id,{kind:'test.archive',data:{i}});},ctx);
     const before=await p.operation({op:'capture',all:true}) as any[];
     assert.ok(before.length>100);
-    await p.operation({op:'plan-set',active:true,plan:'old approved plan'});
     await p.operation({op:'new'});
     const after=await p.conversation.context(ctx);
     assert.equal(after.entries.length,1);
     assert.equal(after.entries[0].kind,'pi.reset');
-    assert.deepEqual(await p.operation({op:'memory'}),{responsibilities:'',notes:'important memory',decisions:'',outstanding:'',sources:''});
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:''});
     assert.deepEqual((await p.conversation.agent(ctx)).model,agent.model);
     assert.equal(p.conversation.id,conversationId);
     assert.equal(readFileSync(file,'utf8'),'saved work');
@@ -897,7 +742,6 @@ test('new session cancels active tools and queued follow-ups and steering',async
     assert.equal(readFileSync(effectFile,'utf8'),'started\n');
     assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
     assert.deepEqual((await p.operation({op:'capture'}) as any[]).map(entry=>entry.kind),['pi.reset']);
-    assert.deepEqual(await p.operation({op:'plan'}),{active:false,plan:''});
     await p.operation({op:'input',content:'fresh work'});
     await p.conversation.waitForIdle(ctx);
     const current=JSON.stringify(await p.operation({op:'capture'}));
@@ -994,14 +838,5 @@ test('new session waits for in-flight input and admits later input into fresh co
     assert.doesNotMatch(current,/in-flight before reset/);
     assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
   }finally{release();t.mock.restoreAll();await p.close();}
-});
-test('plan-set preserves plan on empty exit via operation',async()=>{
-  const f=fixture([fauxAssistantMessage('ok')]);
-  const p=await Frame.open('plan-preserve-op',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:false,plan:'saved plan'});
-    const result=await p.operation({op:'plan-set',active:false});
-    assert.deepEqual(result,{active:false,plan:'saved plan'});
-  }finally{await p.close();}
 });
 test.after(()=>rmSync(directory,{recursive:true,force:true}));

@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { createRegistry, defineDoc, defineExtension, section, wrapTool, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation, type ToolRegistration } from '@earendil-works/pi-durable';
+import { createRegistry, defineExtension, section, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation } from '@earendil-works/pi-durable';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
@@ -18,8 +18,6 @@ import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFr
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
 const sharedMakefilePath=join(root,'shared','Makefile');
-export const Memory = defineDoc({ kind:'philby.memory', version:1, scope:'conversation', history:'latest', fork:'initial', checkpointWhen:()=>true, initial: () => ({ responsibilities:'', notes:'', decisions:'', outstanding:'', sources:'' }) });
-export const PlanMode = defineDoc<{ active:boolean; plan:string }>({ kind:'philby.plan', version:1, scope:'conversation', history:'latest', fork:'initial', checkpointWhen:()=>true, initial: () => ({ active:false, plan:'' }) });
 export async function capture(conversation:Conversation, all=false) {
   if(!all) return (await conversation.context(ctx)).entries;
   const entries=[];
@@ -30,26 +28,6 @@ export async function capture(conversation:Conversation, all=false) {
     cursor=page.next;
   } while(cursor);
   return entries;
-}
-const planModeBlocked = [{type:'text' as const, text:'Tool is not available in PLAN MODE. You may read files using the read tool, but you may not edit files or run shell commands. Present your plan and ask the user to exit plan mode with \'/plan off\' to implement it.'}];
-const PLAN_MODE_PROMPT = [
-'You are an experienced technical leader who is inquisitive and an excellent planner.',
-'In PLAN MODE, the goal is to gather information and get context to create a detailed plan for accomplishing the task, which the user will review and approve before they switch you out of plan mode to implement the solution.',
-'',
-'Rules:',
-'1. Do some information gathering, using the read tool to examine files and understand the codebase. You may not edit files or run shell commands while in plan mode.',
-'2. Ask the user clarifying questions to get a better understanding of the task.',
-'3. Once you have gained more context, break the task down into clear, actionable steps and present a detailed numbered plan for how you will accomplish it.',
-'4. Ask the user if they are pleased with this plan, or if they would like to make any changes. Treat this as a brainstorming session where you can discuss the task and refine the plan.',
-'5. You do not have the ability to leave plan mode yourself; you must wait for the user to do it once they are satisfied. When you have reached a good plan, ask the user to exit plan mode with \'/plan off\' so you can implement the solution.',
-'',
-'Focus on creating a clear, actionable plan rather than a lengthy document. Never provide level-of-effort time estimates; focus solely on breaking the work down into clear steps.'
-].join('\n');
-function planGate(tool: ToolRegistration) {
-  return wrapTool(tool, current => ({...current, execute: async (args, api, context) => {
-    if ((await api.snapshot(PlanMode, api.conversationId, context))?.active) return {output: planModeBlocked};
-    return current.execute(args, api, context);
-  }}));
 }
 function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,environment?:NodeJS.ProcessEnv) {
   const directory=paths(id).tools;
@@ -110,20 +88,11 @@ export class Frame {
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
         section('shared-makefile', () => p.configuration.sharedMakefile),
-        section('tool-sources', () => p.configuration.sources.length ? `Make sources to read on demand:\n${p.configuration.sources.join('\n')}` : undefined),
-        section('saved-memory', async (input, context) => {
-          if(!p.configuration.frameSettings.memory) return undefined;
-          const memory=await input.read.snapshot(Memory,input.conversationId,context);
-          const populated=Object.entries(memory ?? {}).filter(([,value])=>value.trim());
-          return populated.length ? JSON.stringify(Object.fromEntries(populated)) : undefined;
-        }),
-        section('plan-mode', async (input, context) => (await input.read.snapshot(PlanMode, input.conversationId, context))?.active ? PLAN_MODE_PROMPT : undefined),
-        section('approved-plan', async (input, context) => { const doc = await input.read.snapshot(PlanMode, input.conversationId, context); return doc && !doc.active && doc.plan ? `Approved plan:\n${doc.plan}` : undefined; })
-      ], wraps: CodingTools.tools!.filter(tool => tool.name !== 'read').map(planGate)}));
+        section('tool-sources', () => p.configuration.sources.length ? `Make sources to read on demand:\n${p.configuration.sources.join('\n')}` : undefined)
+      ]}));
       p.harness = await Harness.open(await openNodeSqliteStorage(database), {models, registry, settings: () => p.configuration.settings, env: () => p.env, onReport:e => p.onError(e.error)}, ctx);
       p.conversation = await p.harness.root(ctx, {init:(tx,id)=>configure(tx,id,{model:selected,cwd:dirs.tools})});
       await p.conversation.configure({model:selected,thinkingLevel:p.configuration.thinkingLevel},ctx);
-      await p.conversation.commit(async tx => { await tx.doc(Memory,p.conversation.id); await tx.doc(PlanMode,p.conversation.id); },ctx);
       for(const name of new Set(environment.PANES?.match(/\S+/g))) await p.operation({op:'pane-start',name,target:name,source:'frame'});
       p.server = await listen(id, c => p.operation(c));
       p.harness.resume();
@@ -160,7 +129,7 @@ export class Frame {
   async operation(c: Command): Promise<unknown> {
     if (this.closing) throw Error('Frame is closing');
     switch(c.op) {
-      case 'status': return {id:this.id,pid:process.pid,memory:await this.harness.snapshot(Memory,this.conversation.id,ctx),work:await this.harness.inspect(ctx)};
+      case 'status': return {id:this.id,pid:process.pid,work:await this.harness.inspect(ctx)};
       case 'pane-start': {
         if(typeof c.name!=='string' || typeof c.target!=='string') throw Error('Supply PANE=<name> and TARGET=<make-target>');
         if(c.source!=='frame' && c.source!=='shared') throw Error('Pane targets must come from the frame or shared Makefile');
@@ -185,7 +154,7 @@ export class Frame {
       case 'input': {
         const content = String(c.content ?? ''); if (!content.trim()) throw Error('Empty prompt');
         return this.admit(async()=>{
-          const sub = await this.conversation.submit({type:'input',content,requestId:c.id ? String(c.id) : undefined,whenBusy:c.mode === 'steer' ? 'steer' : 'followUp'},ctx);
+          const sub = await this.conversation.submit({type:'input',content,requestId:c.id ? String(c.id) : undefined,whenBusy:'followUp'},ctx);
           return {accepted:sub.id};
         });
       }
@@ -201,30 +170,6 @@ export class Frame {
         if(c.pane!==undefined && c.pane!==process.env.TMUX_PANE) throw Error('The selected frame terminal has changed');
         await this.close(); return {closed:true};
       }
-      case 'memory': {
-        if (c.field === undefined) return this.harness.snapshot(Memory,this.conversation.id,ctx);
-        if (!['responsibilities','notes','decisions','outstanding','sources'].includes(String(c.field))) throw Error('Unknown memory field');
-        await this.conversation.commit(async tx => { const memory = await tx.doc(Memory,this.conversation.id); memory[c.field as keyof typeof memory] = String(c.content ?? ''); },ctx);
-        return {saved:true};
-      }
-      case 'plan': return this.harness.snapshot(PlanMode,this.conversation.id,ctx);
-      case 'plan-set': {
-        const active = c.active;
-        if(typeof active !== 'boolean') throw Error('active must be a boolean');
-        if(c.plan !== undefined && typeof c.plan !== 'string') throw Error('plan must be a string');
-        let saved: {active:boolean; plan:string} | undefined;
-        await this.conversation.commit(async tx => {
-          if(active) {
-            const live = await tx.doc(LiveDoc, this.conversation.id);
-            if(live.run) throw Error('Cannot enter plan mode while work is active. Wait for current work to complete or stop it with /stop.');
-          }
-          const doc = await tx.doc(PlanMode,this.conversation.id);
-          doc.active=active;
-          if(typeof c.plan==='string' && c.plan.trim()) doc.plan=c.plan;
-          saved={active:doc.active,plan:doc.plan};
-        },ctx);
-        return saved;
-      }
       case 'new': return this.admit(()=>{
         const update=this.settingsUpdate.then(async()=>{
           if(this.closing) throw Error('Frame is closing');
@@ -237,9 +182,6 @@ export class Frame {
             const inbox = await tx.doc(InboxDoc, this.conversation.id);
             for(const item of inbox.items) tx.settleSubmission(item.id,{status:'unanswered',reason:'aborted'});
             inbox.items=[];
-            const plan = await tx.doc(PlanMode, this.conversation.id);
-            plan.active = false;
-            plan.plan = '';
             await configure(tx,this.conversation.id,{model:saved.model,thinkingLevel:configuration.thinkingLevel});
             await tx.appendEntry(ResetEntry, this.conversation.id, {head:'self'});
           },ctx);
@@ -250,10 +192,6 @@ export class Frame {
         this.settingsUpdate=update.catch(()=>{});
         return update;
       });
-      case 'tools': return {
-        shared:readFileSync(sharedMakefilePath,'utf8'),
-        frame:readFileSync(join(paths(this.id).tools,'Makefile'),'utf8')
-      };
       case 'capture': return capture(this.conversation,c.all===true);
       default: throw Error(`Unknown operation: ${c.op}`);
     }

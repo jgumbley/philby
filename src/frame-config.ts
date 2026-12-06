@@ -6,8 +6,8 @@ import { root } from './config.js';
 import { modelReference, type ModelReference } from './providers.js';
 
 export type ThinkingLevel = ModelThinkingLevel;
-export type FrameSettings = {model:ModelReference;thinkingLevel?:ThinkingLevel;memory?:boolean;toolSources?:string[]};
-const allowedKeys=new Set(['model','thinkingLevel','memory','toolSources']);
+export type FrameSettings = {model:ModelReference;thinkingLevel?:ThinkingLevel;toolSources?:string[]};
+const allowedKeys=new Set(['model','thinkingLevel','toolSources']);
 const thinkingLevels=new Set<string>(MODEL_THINKING_LEVELS);
 export const frameSettingsPath=(directory:string)=>join(directory,'.state','settings.json');
 export class FrameSettingsWriteError extends Error {
@@ -43,10 +43,6 @@ function parseSettings(source:string):FrameSettings {
     if(typeof record.thinkingLevel!=='string' || !thinkingLevels.has(record.thinkingLevel)) throw Error('Invalid frame settings: thinkingLevel');
     settings.thinkingLevel=record.thinkingLevel as ThinkingLevel;
   }
-  if(record.memory!==undefined) {
-    if(typeof record.memory!=='boolean') throw Error('Invalid frame settings: memory');
-    if(record.memory) settings.memory=true;
-  }
   if(record.toolSources!==undefined) {
     if(!Array.isArray(record.toolSources) || record.toolSources.some(item=>typeof item!=='string' || !item.trim())) throw Error('Invalid frame settings: toolSources');
     const sources=[...new Set(record.toolSources.map(item=>item.trim()))];
@@ -65,12 +61,11 @@ export function readFrameSettings(directory:string):FrameSettings|undefined {
 export function writeFrameSettings(directory:string,settings:FrameSettings):void {
   const payload:Record<string,unknown>={model:`${settings.model.provider}/${settings.model.modelId}`};
   if(settings.thinkingLevel!==undefined) payload.thinkingLevel=settings.thinkingLevel;
-  if(settings.memory) payload.memory=true;
   if(settings.toolSources?.length) payload.toolSources=[...new Set(settings.toolSources)];
   const source=JSON.stringify(payload,null,2)+'\n';
   const validated=parseSettings(source);
   if(validated.model.provider!==settings.model.provider || validated.model.modelId!==settings.model.modelId || validated.thinkingLevel!==settings.thinkingLevel
-    || (validated.memory ?? false)!==(settings.memory ?? false) || JSON.stringify(validated.toolSources ?? [])!==JSON.stringify(settings.toolSources ?? [])) throw Error('Frame settings cannot be represented in settings.json');
+    || JSON.stringify(validated.toolSources ?? [])!==JSON.stringify(settings.toolSources ?? [])) throw Error('Frame settings cannot be represented in settings.json');
   const destination=frameSettingsPath(directory);
   const stateDir=dirname(destination);
   mkdirSync(stateDir,{recursive:true,mode:0o700});

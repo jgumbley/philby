@@ -3,7 +3,7 @@ import { TuiMainScreen, ProcessTerminal, Input, SelectList, Editor, Markdown, Te
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
 import { modelScope } from './models.js';
-import { Frame, PlanMode, ctx } from './frame.js';
+import { Frame, ctx } from './frame.js';
 import { validateFrameId } from './store.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
@@ -72,7 +72,6 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   const state=await frame.conversation.watch(ctx);
   let tail=state.value.entries.at(-1)?.id;
   let transcript=await frame.conversation.context(ctx);
-  const planState=await frame.harness.watchDoc(PlanMode,frame.conversation.id,ctx);
   const currentModel=()=>(state.value.docs[AgentDoc.definition.kind] as AgentState | undefined)?.model;
   const render=()=>{
     history.clear();
@@ -104,9 +103,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(partial) history.addChild(new Markdown(partial,0,1,theme));
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`› ${tool.name} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
-    const planActive=planState?.value?.active||false;
-    header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}${planActive?'  PLAN MODE':''}`));
-    info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/help · /model · /memory · /plan · /tools · /quit · Esc stop · Ctrl-O tool output`));
+    header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
+    info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/model · /new · /stop · /close · /quit · Esc stop · Ctrl-O tool output`));
     tui.requestRender();
   };
   state.start(async call=>{
@@ -115,9 +113,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(next!==tail) {transcript=await frame.conversation.context(ctx);tail=next;}
     if(!frame.closing)render();
   });
-  planState?.start(async()=>{if(!frame.closing)render();});
-  const watches=[state,planState];
-  for(const watch of watches)if(watch)void watch.closed.then(end=>{if(end.kind==='failed' || end.kind==='listener_error')frame.onError(end.error);});
+  void state.closed.then(end=>{if(end.kind==='failed' || end.kind==='listener_error')frame.onError(end.error);});
   const timer=setInterval(render,1000);
   frame.onError=e=>{if(frame.closing){console.error(String(e));process.exitCode=1;}else{panel=String(e);render();}};
   const closeModelPicker=(message:string)=>{
@@ -155,28 +151,13 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       if(command==='/close') {await frame.close();return;}
       if(command==='/model') {await chooseModel();return;}
       if(command==='/stop') await frame.operation({op:'stop'});
-      else if(command==='/help') panel=`/model — choose a model for this frame\n/memory [field] — inspect or edit saved memory\n/plan · /plan on · /plan off [plan] — read-only plan mode: research and present a plan before editing\n/new — validate and reload instructions, settings and tool environment, cancel work and start fresh; preserve files, panes, memory and archived history\n/tools\n/steer message · /stop · /close · /quit — quit all frames after y/n confirmation\nEnter sends; Shift-Enter inserts a newline. Ctrl-O expands tool output.`;
-      else if(command==='/memory') {
-        const memory=await frame.operation({op:'memory'}) as Record<string,string>;
-        if(rest && rest in memory) {editor.setText(`/save ${rest}\n${memory[rest]}`);panel=`Editing ${rest}. Enter saves; Shift-Enter adds lines.`;render();return;}
-        panel=JSON.stringify(memory,null,2);
-      } else if(command==='/save') {
-        const match=input.match(/^\/save (\w+)\n([\s\S]*)$/);if(!match) throw Error('Use /memory field to edit');
-        await frame.operation({op:'memory',field:match[1],content:match[2]});panel='Memory saved.';
-      } else if(command==='/plan') {
-        if(rest==='on') panel=JSON.stringify(await frame.operation({op:'plan-set',active:true}),null,2);
-        else if(rest==='off') panel=JSON.stringify(await frame.operation({op:'plan-set',active:false}),null,2);
-        else if(rest.startsWith('off ')) panel=JSON.stringify(await frame.operation({op:'plan-set',active:false,plan:rest.slice(4)}),null,2);
-        else if(rest==='') panel=JSON.stringify(await frame.operation({op:'plan'}),null,2);
-        else throw Error(`Invalid /plan argument: ${rest}. Use /plan, /plan on, or /plan off [plan]`);
-      } else if(command==='/new') {
+      else if(command==='/new') {
         if(rest) throw Error(`/new takes no arguments; got: ${rest}`);
         panel='Cancelling all work…';render();
         await frame.operation({op:'new'});
         panel='All work cancelled. Fresh session started.';
-      } else if(command==='/tools') panel=JSON.stringify(await frame.operation({op:command.slice(1)}),null,2);
-      else if(command.startsWith('/') && command!=='/steer') throw Error(`Unknown command: ${command}`);
-      else { await frame.operation({op:'input',content:command==='/steer'?rest:input,mode:command==='/steer'?'steer':'followUp'});panel=''; }
+      } else if(command.startsWith('/')) throw Error(`Unknown command: ${command}`);
+      else { await frame.operation({op:'input',content:input});panel=''; }
       editor.addToHistory(input);editor.setText('');render();
     } catch(e) {quitting=false;frame.onError(e);}
   }
@@ -194,6 +175,6 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(matchesKey(data,'escape')) {void frame.operation({op:'stop'}).catch(frame.onError);return {consume:true};}
     if(matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d')) {void frame.close().catch(frame.onError);return {consume:true};}
   });
-  frame.onClose=()=>{modelPicker?.dispose();loader?.stop();clearInterval(timer);for(const watch of watches)void watch?.stop();tui.stop();};
+  frame.onClose=()=>{modelPicker?.dispose();loader?.stop();clearInterval(timer);void state.stop();tui.stop();};
   tui.start();render();
 }

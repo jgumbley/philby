@@ -550,56 +550,36 @@ test('native model shortlist toggles all models, cancels locally and preserves s
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
-test('removed messaging commands are absent and rejected while ordinary input remains available',async()=>{
+test('removed commands are absent and rejected while ordinary input remains available',async()=>{
   const screen=()=>tmux('capture-pane','-p','-t','philby:quiet');
   const command=(text:string)=>tmux('send-keys','-t','philby:quiet','C-u',text,'Enter');
   try {
     await make('id=quiet');
     await until(async()=> /^quiet\s+test\s+ready/m.test(await screen()));
-    assert.doesNotMatch(await screen(),/unread updates|\/updates/);
-    for(const text of ['/updates','/send quiet blocked input','/report quiet blocked report']) {
-      await command('/help');
-      await until(async()=> (await screen()).includes('inspect or edit saved memory'));
-      assert.doesNotMatch(await screen(),/\/updates|\/send|\/report/);
+    assert.doesNotMatch(await screen(),/\/help|\/save|\/memory|\/plan|\/tools|\/steer|\/updates/);
+    for(const text of ['/help','/save notes blocked','/memory','/plan on','/tools','/steer blocked steer','/updates','/send quiet blocked input','/report quiet blocked report']) {
       await command(text);
       await until(async()=> (await screen()).includes(`Unknown command: ${text.split(' ')[0]}`));
     }
     await command('ordinary input still works');
     await until(async()=> (await screen()).includes('Received: ordinary input still works'));
-    assert.doesNotMatch(JSON.stringify(await request('quiet',{op:'capture'})),/blocked input|blocked report/);
+    assert.doesNotMatch(JSON.stringify(await request('quiet',{op:'capture'})),/blocked input|blocked report|blocked steer/);
     await until(async()=> /^quiet\s+test\s+ready/m.test(await screen()));
-    assert.doesNotMatch(await screen(),/unread updates|\/updates/);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'quiet','.state','app.sqlite')),false);
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
-test('plan changes from the terminal and IPC update the visible plan mode',async()=>{
-  const screen=()=>screenOf('philby:planner');
-  const header=/^planner\s+test\s+ready\s+PLAN MODE\b/m;
-  try {
-    await make('id=planner');
-    await tmux('send-keys','-t','philby:planner','/plan on','Enter');
-    await until(async()=>header.test(await screen()));
-    const approved="First 'quoted' line\nSecond line with $HOME\n";
-    await request('planner',{op:'plan-set',active:false,plan:approved});
-    assert.deepEqual(await request('planner',{op:'plan'}),{active:false,plan:approved});
-    await until(async()=>!header.test(await screen()));
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
-});
-
-test('/new clears the old conversation and plan indicator from the terminal',async()=>{
+test('/new clears the old conversation from the terminal',async()=>{
   const screen=()=>screenOf('philby:sessions');
   const command=(value:string)=>tmux('send-keys','-t','philby:sessions',value,'Enter');
   try {
     await make('id=sessions');
     await command('before fresh context');
     await until(async()=> (await screen()).includes('Received: before fresh context'));
-    await command('/plan on');
-    await until(async()=> (await screen()).includes('PLAN MODE'));
     await command('/new');
     await until(async()=>{
       const text=await screen();
-      return text.includes('Fresh session started') && !/before fresh context|PLAN MODE/.test(text);
+      return text.includes('Fresh session started') && !/before fresh context/.test(text);
     });
     await command('after fresh context');
     await until(async()=> (await screen()).includes('Received: after fresh context'));

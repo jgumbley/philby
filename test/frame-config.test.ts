@@ -38,14 +38,14 @@ test('model-only settings write only the model',()=>{
   assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{model:'test/owner/model'});
 });
 
-test('frame settings round-trip selected sources and memory when the model is updated',()=>{
+test('frame settings round-trip selected sources when the model is updated',()=>{
   const path=frame('source selections');
   const file=frameSettingsPath(path);
-  writeFileSync(file,JSON.stringify({model:'test/owner/model',memory:true,toolSources:['shared/tool.mk','frame/Makefile','shared/tool.mk']}));
+  writeFileSync(file,JSON.stringify({model:'test/owner/model',toolSources:['shared/tool.mk','frame/Makefile','shared/tool.mk']}));
   writeFileSync(join(directory,'shared','tool.mk'),'');
   writeFileSync(join(path,'Makefile'),'');
   const settings=readFrameSettings(path)!;
-  assert.deepEqual(settings,{model,memory:true,toolSources:['shared/tool.mk','frame/Makefile']});
+  assert.deepEqual(settings,{model,toolSources:['shared/tool.mk','frame/Makefile']});
   assert.deepEqual(resolveToolSources(path,settings.toolSources),[join(directory,'shared','tool.mk'),join(path,'Makefile')]);
   const updated={...settings,model:{provider:'other',modelId:'another'}};
   writeFrameSettings(path,updated);
@@ -77,7 +77,7 @@ test('present malformed frame settings fail instead of becoming a missing file',
     '{}',
     JSON.stringify({model:'secret-invalid-marker'}),
     JSON.stringify({model:'test/model',thinkingLevel:'unknown'}),
-    JSON.stringify({model:'test/model',memory:'true'}),
+    JSON.stringify({model:'test/model',memory:true}),
     JSON.stringify({model:'test/model',toolSources:'shared/Makefile'}),
     JSON.stringify({model:'test/model',unrecognized:'secret-marker'}),
     '{invalid',
