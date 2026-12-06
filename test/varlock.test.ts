@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadEnvironment } from '../src/varlock.js';
+import { loadConfiguration } from '../src/varlock.js';
+
+const loadEnvironment=(paths:string[],env:NodeJS.ProcessEnv)=>loadConfiguration(paths,env).values;
 
 function fixture(t:TestContext) {
   const directory=mkdtempSync(join(tmpdir(),'philby-varlock-'));

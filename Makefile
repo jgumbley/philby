@@ -4,7 +4,7 @@ SHELL := /bin/bash
 include platform.mk
 include shared/graphwiki/clipboard.mk
 export id PHILBY_DETACHED
-.PHONY: run window deps deps-update build config-lint lint units test acceptance help digest ingest quit cleanup
+.PHONY: run window deps deps-update build config-lint lint units test acceptance digest ingest quit cleanup
 define success
 	@exec >&2; \
 	printf '\033[32m\n'; \

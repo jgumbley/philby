@@ -9,7 +9,7 @@ import { readFileSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { lock, prepare, paths, root, framesRoot } from './store.js';
 import { listen, type Command } from './ipc.js';
-import { models as loadModels, modelChoices, refreshModels, type ModelChoice } from './models.js';
+import { models as loadModels } from './models.js';
 import { modelReference, type ModelReference } from './providers.js';
 import { harnessSettings, modelThinkingLevel } from './settings.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
@@ -17,7 +17,7 @@ import { frameContext } from './frame-context.js';
 import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFrameSettings, type FrameSettings } from './frame-config.js';
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
-export type ModelSelection = {current:{provider:string;modelId:string};choices:ModelChoice[];errors:string[]};
+const sharedMakefilePath=join(root,'shared','Makefile');
 export const Memory = defineDoc({ kind:'philby.memory', version:1, scope:'conversation', history:'latest', fork:'initial', checkpointWhen:()=>true, initial: () => ({ responsibilities:'', notes:'', decisions:'', outstanding:'', sources:'' }) });
 export const PlanMode = defineDoc<{ active:boolean; plan:string }>({ kind:'philby.plan', version:1, scope:'conversation', history:'latest', fork:'initial', checkpointWhen:()=>true, initial: () => ({ active:false, plan:'' }) });
 export async function capture(conversation:Conversation, all=false) {
@@ -59,8 +59,8 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
     frameSettings,
     guidance:readFileSync(join(root,'FRAME.md'),'utf8').trim(),
     scope:readFileSync(join(directory,'SCOPE.md'),'utf8').trim(),
-    sharedMakefile:readFileSync(join(root,'shared','Makefile'),'utf8'),
-    sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==join(root,'shared','Makefile')),
+    sharedMakefile:readFileSync(sharedMakefilePath,'utf8'),
+    sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==sharedMakefilePath),
     settings:harnessSettings(),
     thinkingLevel:frameSettings.thinkingLevel ?? modelThinkingLevel(selected) ?? null,
     shellEnv:environment ?? frameEnvironment(directory,id,framesRoot)
@@ -81,13 +81,7 @@ export class Frame {
   private configuration!:ReturnType<typeof frameConfiguration>;
   private settingsUpdate:Promise<unknown>=Promise.resolve();
   private admissions:Promise<unknown>=Promise.resolve();
-  private readonly makefiles: Record<string,string>;
-  private constructor(readonly id: string) {
-    this.makefiles={shared:join(root,'shared','Makefile'),frame:join(paths(id).tools,'Makefile')};
-  }
-  private tools() {
-    return Object.fromEntries(Object.entries(this.makefiles).map(([label,file])=>[label,readFileSync(file,'utf8')]));
-  }
+  private constructor(readonly id: string) {}
   static async open(id: string, models?: Models, model: ModelReference | (()=>ModelReference) = ()=>modelReference(process.env.DEFAULT_MODEL)) {
     const dirs=prepare(id);
     const p = new Frame(id);
@@ -182,23 +176,11 @@ export class Frame {
         return {stopped:true};
       }
       case 'model': {
-        const errors=c.modelId===undefined?await refreshModels(this.models):[];
-        if(c.modelId !== undefined) {
-          const target=typeof c.provider==='string' && typeof c.modelId==='string' ? this.models.getModel(c.provider,c.modelId) : undefined;
-          if(!target) throw Error(`Model unavailable: ${c.provider}/${c.modelId}`);
-          const thinkingLevel=modelThinkingLevel(target);
-          await this.updateSettings(current=>({...current,model:{provider:target.provider,modelId:target.id},thinkingLevel:thinkingLevel ?? current.thinkingLevel}));
-        }
-        const current=(await this.conversation.agent(ctx)).model;
-        if(!current) throw Error('Frame has no configured model');
-        const choices=await modelChoices(this.models,error=>errors.push(error.message));
-        if(!choices.some(choice=>choice.provider===current.provider && choice.modelId===current.modelId)) choices.unshift({...current,label:current.modelId,description:'Current model (unavailable)'});
-        return {current,choices,errors} satisfies ModelSelection;
-      }
-      case 'thinking': {
-        if(c.level!==null && typeof c.level!=='string') throw Error('Supply a thinking level or null to use the Pi preference');
-        await this.updateSettings(current=>({...current,thinkingLevel:c.level===null?undefined:c.level as FrameSettings['thinkingLevel']}));
-        return {saved:true};
+        const target=typeof c.provider==='string' && typeof c.modelId==='string' ? this.models.getModel(c.provider,c.modelId) : undefined;
+        if(!target) throw Error(`Model unavailable: ${c.provider}/${c.modelId}`);
+        const thinkingLevel=modelThinkingLevel(target);
+        await this.updateSettings(current=>({...current,model:{provider:target.provider,modelId:target.id},thinkingLevel:thinkingLevel ?? current.thinkingLevel}));
+        return {model:{provider:target.provider,modelId:target.id}};
       }
       case 'input': {
         const content = String(c.content ?? ''); if (!content.trim()) throw Error('Empty prompt');
@@ -268,7 +250,10 @@ export class Frame {
         this.settingsUpdate=update.catch(()=>{});
         return update;
       });
-      case 'tools': return this.tools();
+      case 'tools': return {
+        shared:readFileSync(sharedMakefilePath,'utf8'),
+        frame:readFileSync(join(paths(this.id).tools,'Makefile'),'utf8')
+      };
       case 'capture': return capture(this.conversation,c.all===true);
       default: throw Error(`Unknown operation: ${c.op}`);
     }

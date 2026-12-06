@@ -38,7 +38,7 @@ test('standalone model runtime uses checkout configuration and credentials from 
   const module=new URL('../src/models.js',import.meta.url).href;
   const result=spawnSync(process.execPath,['--input-type=module','--eval',`
     import assert from 'node:assert/strict';
-    import { configuredModels, modelChoices } from ${JSON.stringify(module)};
+    import { availableModels, configuredModels } from ${JSON.stringify(module)};
     globalThis.fetch=async()=>{throw Error('Unexpected network request');};
     const runtime=await configuredModels();
     assert.equal(runtime.getError(),undefined);
@@ -46,8 +46,8 @@ test('standalone model runtime uses checkout configuration and credentials from 
     assert.equal(runtime.getModel('test-ambient','checkout-model'),undefined);
     assert.equal((await runtime.getAuth('test-project'))?.auth.apiKey,'checkout-credential');
     assert.equal((await runtime.getAuth('test-environment'))?.auth.apiKey,'checkout-environment-key');
-    const choices=await modelChoices(runtime);
-    assert.deepEqual(choices.filter(choice=>choice.provider.startsWith('test-')).map(choice=>choice.provider),['test-environment','test-project']);
+    const available=await availableModels(runtime);
+    assert.deepEqual(available.filter(model=>model.provider.startsWith('test-')).map(model=>model.provider).sort(),['test-environment','test-project']);
   `],{cwd:f.cwd,env:f.env,encoding:'utf8',timeout:15000});
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr);

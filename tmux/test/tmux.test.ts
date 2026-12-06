@@ -18,7 +18,7 @@ function cli(command:string,id?:string,variables:NodeJS.ProcessEnv={},input?:str
 }
 const tmux=(...args:string[])=>run('tmux',['-L',socket,...args]);
 process.env.PHILBY_FRAMES_DIR=env.PHILBY_FRAMES_DIR;
-const {request}=await import('../../src/ipc.js');
+const {request,running}=await import('../../src/ipc.js');
 const screenOf=(target:string)=>tmux('capture-pane','-p','-t',target);
 function terminalCommand(command:string[]):[string,string[]] {
   if(process.platform==='darwin') return ['/bin/sh',['-c','cat | exec script -qF /dev/null "$@"','philby-test',...command]];
@@ -133,19 +133,18 @@ test('bare Make starts one selector without creating a frame and creates the fir
     await make();
     const creating=await selector('Choose a frame ID');
     assert.deepEqual(frameNames(),[]);
-    assert.doesNotMatch(await cli('list'),/^\S+\t(?:running|saved)$/m);
     await Promise.all([make(),make()]);
     assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'+');
     assert.equal((await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim(),creating);
     await tmux('send-keys','-t',creating,'Escape');
-    await until(async()=> !/^tmux\t/m.test(await cli('list')));
+    await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
     assert.deepEqual(frameNames(),[]);
     await make();
     const naming=await selector('Choose a frame ID');
     await tmux('send-keys','-t',naming,'Bad ID','Enter');
     await until(async()=> (await screenOf(naming)).includes('Frame ID must be'));
     await tmux('send-keys','-t',naming,'C-u','alpha','Enter');
-    await until(async()=> (await cli('list')).includes('alpha\trunning'));
+    await until(async()=>!!await running('alpha'));
     assert.deepEqual(frameNames(),['alpha']);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
     assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'alpha');
@@ -158,10 +157,6 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await tmux('send-keys','-t','philby:alpha','hello terminal','Enter');
     await until(async()=> (await screenOf('philby:alpha')).includes('Received: hello terminal'));
     await make('id=worker');
-    const watcher=(await tmux('split-window','-P','-F','#{pane_id}','-t','philby:worker','sleep','60')).trim();
-    const inventoryBeforeClose=await cli('list');
-    assert.ok(inventoryBeforeClose.split('\n').some(row=>row.startsWith('tmux\t') && row.split('\t')[2]===watcher));
-    await tmux('kill-pane','-t',watcher);
     await request('alpha',{op:'close'});
     await until(async()=> (await tmux('list-windows','-F','#{window_name}')).trim()==='worker');
     terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
@@ -183,9 +178,10 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await quit();
     await tmux('send-keys','-t','philby:alpha','y','Enter');
     await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
-    const inventory=await cli('list');
-    assert.match(inventory,/alpha\tsaved/);
-    assert.match(inventory,/worker\tsaved/);
+    assert.equal(await running('alpha'),undefined);
+    assert.equal(await running('worker'),undefined);
+    assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
+    assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'worker','.state','durable.sqlite')),true);
   } finally {
     await make('cleanup').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
@@ -346,7 +342,6 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     await tmux('select-pane','-t',monitor.pane,'-T','a program changed its title');
     assert.equal((await tmux('display-message','-p','-t',monitor.pane,'#{window_name}')).trim(),'monitor');
     assert.deepEqual((await request('research',{op:'pane-list'})).map((item:{name:string})=>item.name).sort(),['details','monitor']);
-    assert.match(await cli('list'),/monitor/);
     await make('id=research');
     terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
     await until(async()=> (await tmux('list-clients','-F','#{client_name}')).trim()!=='');
@@ -492,7 +487,8 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await confirm(neighbor,'Kill frame neighbor and its panes?');
     await until(async()=>(await viewIds()).join(',')===shell);
     assert.ok(existsSync(orphan.log));
-    assert.match(await cli('list'),/neighbor\tsaved/);
+    assert.equal(await running('neighbor'),undefined);
+    assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'neighbor','.state','durable.sqlite')),true);
   } finally {
     await make('cleanup').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
@@ -577,7 +573,7 @@ test('removed messaging commands are absent and rejected while ordinary input re
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
-test('plan changes from the terminal and CLI update the visible plan mode',async()=>{
+test('plan changes from the terminal and IPC update the visible plan mode',async()=>{
   const screen=()=>screenOf('philby:planner');
   const header=/^planner\s+test\s+ready\s+PLAN MODE\b/m;
   try {
@@ -585,9 +581,7 @@ test('plan changes from the terminal and CLI update the visible plan mode',async
     await tmux('send-keys','-t','philby:planner','/plan on','Enter');
     await until(async()=>header.test(await screen()));
     const approved="First 'quoted' line\nSecond line with $HOME\n";
-    const file=join(directory,'approved-plan');
-    writeFileSync(file,approved);
-    await run(...terminalCommand([process.execPath,'dist/src/cli.js','plan-set','planner']),undefined,{...env,ACTIVE:'0',PROMPT_FILE:file});
+    await request('planner',{op:'plan-set',active:false,plan:approved});
     assert.deepEqual(await request('planner',{op:'plan'}),{active:false,plan:approved});
     await until(async()=>!header.test(await screen()));
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
@@ -642,8 +636,8 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
     const second=await start();
     assert.notEqual(second.pane,first.pane);
     await until(async()=>readFileSync(file,'utf8').endsWith('ready\n'));
-    await agent('close');
-    assert.equal(readFileSync(file,'utf8'),'ready\nfinal\nready\nfinal\n');
+    await tmux('send-keys','-t','philby:scribe','/close','Enter');
+    await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\nready\nfinal\n');
   } finally {
     await agent('cleanup').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);

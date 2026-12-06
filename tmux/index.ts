@@ -48,13 +48,15 @@ function launch(action:string,...args:string[]) {
   return [process.execPath,'--disable-warning=ExperimentalWarning',launcher,environmentFile,action,...args].map(quote).join(' ');
 }
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-function installCloseBinding() {
-  tmux(['set-option','-g','@philby_close_view',launch('close-view'),';',
+function installControls() {
+  tmux(['set-option','-g','@philby_new_window',launch('new'),';',
+    'set-option','-g','@philby_close_view',launch('close-view'),';',
     'source-file',join(root,'tmux','close.conf')]);
 }
-function installControls() {
-  tmux(['set-option','-g','@philby_new_window',launch('new')]);
-  installCloseBinding();
+function createWindow(name:string,cwd:string,format:string,...command:string[]) {
+  const hasSession=tmux(['has-session','-t','philby'],true).status===0;
+  const target=hasSession?['new-window','-t','philby:']:['new-session','-s','philby'];
+  return tmux([...target,'-d','-P','-F',format,'-n',name,'-c',cwd,...command]).stdout.trim();
 }
 function openingLock() {
   mkdirSync(runtimeDir,{recursive:true,mode:0o700});
@@ -93,9 +95,7 @@ export async function openFrame(id:string) {
     else {
       await closeFramePanes(id);
       if(existing) tmux(['kill-window','-t',existing],true);
-      const command=launch('serve',id);
-      const has=tmux(['has-session','-t','philby'],true).status===0;
-      target=tmux(has?['new-window','-d','-P','-F','#{window_id}','-t','philby:','-n',id,'-c',root,command]:['new-session','-d','-P','-F','#{window_id}','-s','philby','-n',id,'-c',root,command]).stdout.trim();
+      target=createWindow(id,root,'#{window_id}',launch('serve',id));
       tmux(['select-pane','-t',target,'-T',id]);
       const pane=tmux(['display-message','-p','-t',target,'#{pane_id}']).stdout.trim();
       identifyOwner(target,pane,id);
@@ -116,18 +116,11 @@ export async function openSelector() {
   try {
     const windows=tmux(['list-windows','-t','philby','-F','#{window_id}\t#{window_name}'],true).stdout || '';
     let target=windows.split('\n').find(s=>s.split('\t')[1]==='+')?.split('\t')[0];
-    if(!target) {
-      const has=tmux(['has-session','-t','philby'],true).status===0;
-      const command=launch('name');
-      target=tmux(has?['new-window','-d','-P','-F','#{window_id}','-t','philby:','-n','+','-c',root,command]:['new-session','-d','-P','-F','#{window_id}','-s','philby','-n','+','-c',root,command]).stdout.trim();
-    }
+    if(!target) target=createWindow('+',root,'#{window_id}',launch('name'));
     installControls();
     tmux(['select-window','-t',target]);
   } finally {mutex.close();}
   if(process.stdin.isTTY) await attach('+');
-}
-export function listViews() {
-  return '\nView\tTmux target\tPane ID\tWindow\tCommand\n'+paneList('tmux\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_id}\t#{window_name}\t#{pane_current_command}');
 }
 export function openShell() {
   tmux(['new-window','-t','philby:','-c',root]);
@@ -319,8 +312,7 @@ export function openBrowser(name:BrowserName,command:string[],cwd:string):{pane:
     if(!pane) {
       const windows=tmux(['list-windows','-t','philby','-F','#{window_name}'],true).stdout.trim().split('\n');
       if(windows.includes(title)) throw Error(`Window ${title} is not an owned browser service`);
-      const has=tmux(['has-session','-t','philby'],true).status===0;
-      pane=tmux(has?['new-window','-d','-P','-F','#{pane_id}','-t','philby:','-n',title,'-c',cwd,...command]:['new-session','-d','-P','-F','#{pane_id}','-s','philby','-n',title,'-c',cwd,...command]).stdout.trim();
+      pane=createWindow(title,cwd,'#{pane_id}',...command);
       tmux(['set-option','-p','-t',pane,'@philby_browser',name]);
     }
     tmux(['set-option','-w','-t',pane,'@philby_pane',name,';',

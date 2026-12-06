@@ -67,7 +67,6 @@ test('browser windows share one raw process, retain failures and disconnect duri
     assert.match(label,/fg=#C3A6FF.*🖥️ @browser-chrome/);
     assert.deepEqual(JSON.parse(readFileSync(marker,'utf8')),{pid:views[0].pid,literal});
     assert.equal(existsSync(w.env.PHILBY_FRAMES_DIR),false);
-    assert.match(await w.adapter('process.stdout.write(m.listViews())'),/@browser-chrome/);
     const ordinary=(await w.tmux('new-window','-d','-P','-F','#{pane_id}','-t','philby:','-n','shell','sleep','60')).trim();
     await assert.rejects(w.adapter(`m.closeBrowserPane('chrome',${JSON.stringify(ordinary)},${views[0].pid})`),/not an owned chrome/);
     await assert.rejects(w.adapter(`m.terminateBrowser('chrome',${JSON.stringify(views[0].pane)},${views[0].pid+1})`),/not the expected chrome/);

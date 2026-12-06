@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, write
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext, type AssistantMessage } from '@earendil-works/pi-ai';
+import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { AgentDoc, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-works/pi-durable';
@@ -29,27 +29,17 @@ function fixture(responses: Parameters<ReturnType<typeof fauxProvider>['setRespo
   faux.setResponses(responses);const models=createModels();models.setProvider(faux.provider);return {models,faux};
 }
 async function until(fn:()=>Promise<boolean>|boolean) {for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Timed out');}
-function runCli(command:string,environment:NodeJS.ProcessEnv) {
+function runCli(command:string,environment:NodeJS.ProcessEnv,input?:string) {
   return new Promise<{code:number|null;stdout:string;stderr:string}>((resolve,reject)=>{
-    const child=spawn(process.execPath,['--disable-warning=ExperimentalWarning',new URL('../src/cli.js',import.meta.url).pathname,command],{env:{...process.env,id:undefined,PHILBY_FRAME:undefined,...environment},stdio:['ignore','pipe','pipe']});
+    const child=spawn(process.execPath,['--disable-warning=ExperimentalWarning',new URL('../src/cli.js',import.meta.url).pathname,command],{env:{...process.env,id:undefined,PHILBY_FRAME:undefined,...environment},stdio:['pipe','pipe','pipe']});
     let stdout='',stderr='';
     child.stdout.on('data',chunk=>stdout+=chunk);
     child.stderr.on('data',chunk=>stderr+=chunk);
     child.once('error',reject);
-    child.once('exit',code=>resolve({code,stdout,stderr}));
+    child.once('close',code=>resolve({code,stdout,stderr}));
+    child.stdin.end(input);
   });
 }
-test('model picker retains a current model outside its presets',async()=>{
-  const current={provider:'custom',modelId:'outside-picker'};
-  const models=createModels();models.setProvider(fauxProvider({provider:current.provider,models:[{id:current.modelId}]}).provider);
-  const p=await Frame.open('model-custom',models,current);
-  try {
-    const selection=await request('model-custom',{op:'model'});
-    assert.deepEqual(selection.current,current);
-    assert.deepEqual(selection.choices.map(({provider,modelId}:any)=>({provider,modelId})),[current]);
-    assert.deepEqual((await request('model-custom',{op:'model',...current})).current,current);
-  }finally{await p.close();}
-});
 test('a missing saved provider fails without replacing the conversation or retaining its lock',async()=>{
   const configured=fixture();
   const p=await Frame.open('missing-provider',configured.models,model);
@@ -148,14 +138,16 @@ test('invalid saved frame configuration fails without replacing the store or ret
   } finally {await reopened.close();}
 });
 test('failed settings writes leave the runtime and saved selection unchanged',async t=>{
-  const p=await Frame.open('settings-write-failure',fixture().models,model);
+  const alternate={provider:'test',modelId:'alternate'};
+  const models=createModels();models.setProvider(fauxProvider({provider:'test',models:[{id:model.modelId},{id:alternate.modelId}]}).provider);
+  const p=await Frame.open('settings-write-failure',models,model);
   const tools=paths(p.id).tools,file=frameSettingsPath(tools),original=readFileSync(file,'utf8');
   const rename=t.mock.method(fs,'renameSync',()=>{throw Error('injected settings write failure');});
   syncBuiltinESMExports();
   try {
-    await assert.rejects(p.operation({op:'thinking',level:'high'}),/injected settings write failure/);
+    await assert.rejects(p.operation({op:'model',...alternate}),/injected settings write failure/);
     assert.equal(readFileSync(file,'utf8'),original);
-    assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'off');
+    assert.deepEqual((await p.conversation.agent(ctx)).model,model);
     assert.equal(p.closing,false);
   } finally {
     rename.mock.restore();syncBuiltinESMExports();
@@ -163,8 +155,9 @@ test('failed settings writes leave the runtime and saved selection unchanged',as
   }
 });
 test('a synchronization failure after publishing settings closes the frame and reconciles on reopen',async t=>{
-  const f=fixture();
-  const p=await Frame.open('settings-sync-failure',f.models,model);
+  const alternate={provider:'test',modelId:'alternate'};
+  const models=createModels();models.setProvider(fauxProvider({provider:'test',models:[{id:model.modelId},{id:alternate.modelId}]}).provider);
+  const p=await Frame.open('settings-sync-failure',models,model);
   const id=p.conversation.id,tools=paths(p.id).tools;
   const originalSync=fs.fsyncSync;
   const sync=t.mock.method(fs,'fsyncSync',(descriptor:number)=>{
@@ -173,36 +166,37 @@ test('a synchronization failure after publishing settings closes the frame and r
   });
   syncBuiltinESMExports();
   try {
-    await assert.rejects(p.operation({op:'thinking',level:'high'}),/saved but synchronization failed/);
+    await assert.rejects(p.operation({op:'model',...alternate}),/saved but synchronization failed/);
     assert.equal(p.closing,true);
-    assert.deepEqual(readFrameSettings(tools),{model,thinkingLevel:'high'});
+    assert.deepEqual(readFrameSettings(tools),{model:alternate});
   } finally {
     sync.mock.restore();syncBuiltinESMExports();
     await p.close();
   }
-  const reopened=await Frame.open(p.id,f.models,model);
+  const reopened=await Frame.open(p.id,models,model);
   try {
     assert.equal(reopened.conversation.id,id);
-    assert.equal((await reopened.conversation.agent(ctx)).thinkingLevel,'high');
+    assert.deepEqual((await reopened.conversation.agent(ctx)).model,alternate);
   } finally {await reopened.close();}
 });
 test('saved settings reconcile after a failed runtime projection',async t=>{
-  const f=fixture();
-  const p=await Frame.open('settings-projection-failure',f.models,model);
+  const alternate={provider:'test',modelId:'alternate'};
+  const models=createModels();models.setProvider(fauxProvider({provider:'test',models:[{id:model.modelId},{id:alternate.modelId}]}).provider);
+  const p=await Frame.open('settings-projection-failure',models,model);
   const id=p.conversation.id,tools=paths(p.id).tools;
   const configure=t.mock.method(p.conversation,'configure',async()=>{throw Error('injected projection failure');});
   try {
-    await assert.rejects(p.operation({op:'thinking',level:'high'}),/injected projection failure/);
+    await assert.rejects(p.operation({op:'model',...alternate}),/injected projection failure/);
     assert.equal(p.closing,true);
-    assert.deepEqual(readFrameSettings(tools),{model,thinkingLevel:'high'});
+    assert.deepEqual(readFrameSettings(tools),{model:alternate});
   } finally {configure.mock.restore();await p.close();}
-  const reopened=await Frame.open(p.id,f.models,model);
+  const reopened=await Frame.open(p.id,models,model);
   try {
     assert.equal(reopened.conversation.id,id);
-    assert.equal((await reopened.conversation.agent(ctx)).thinkingLevel,'high');
+    assert.deepEqual((await reopened.conversation.agent(ctx)).model,alternate);
   } finally {await reopened.close();}
 });
-test('concurrent frame setting updates serialize without losing model or thinking changes',async()=>{
+test('concurrent frame setting updates serialize without losing model changes',async()=>{
   const alternate={provider:'test',modelId:'alternate'};
   const provider=fauxProvider({provider:'test',models:[{id:model.modelId},{id:alternate.modelId}]});
   const models=createModels();models.setProvider(provider.provider);
@@ -210,12 +204,11 @@ test('concurrent frame setting updates serialize without losing model or thinkin
   try {
     await Promise.all([
       p.operation({op:'model',...alternate}),
-      p.operation({op:'thinking',level:'high'}),
       p.operation({op:'model',...model}),
+      p.operation({op:'model',...alternate}),
     ]);
-    assert.deepEqual(readFrameSettings(paths(p.id).tools),{model,thinkingLevel:'high'});
-    assert.deepEqual((await p.conversation.agent(ctx)).model,model);
-    assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'high');
+    assert.deepEqual(readFrameSettings(paths(p.id).tools),{model:alternate});
+    assert.deepEqual((await p.conversation.agent(ctx)).model,alternate);
     assert.equal(provider.state.callCount,0);
   } finally {await p.close();}
 });
@@ -230,21 +223,19 @@ test('provider switching preserves running tools, queued input, memory and the s
   const second=fauxProvider({provider:alternate.provider,models:[{id:alternate.modelId}],tokensPerSecond:10000});
   second.setResponses([fauxAssistantMessage('switched answer'),fauxAssistantMessage('queued answer'),fauxAssistantMessage('reopened answer')]);
   models.setProvider(second.provider);
+  writeFrameSettings(prepare('model-switch').tools,{model,thinkingLevel:'high'});
   const p=await Frame.open('model-switch',models,model);
   const other=await Frame.open('model-other',fixture().models,model);
   try {
     const conversationId=p.conversation.id;
     await p.operation({op:'memory',field:'notes',content:'preserved model memory'});
-    await p.operation({op:'thinking',level:'high'});
-    const initial=await request('model-switch',{op:'model'});
-    assert.deepEqual(initial.current,model);
-    assert.ok(initial.choices.some((choice:any)=>choice.modelId===alternate.modelId));
+    assert.deepEqual((await p.conversation.agent(ctx)).model,model);
     const running=await p.conversation.submit({type:'input',content:'before switching'},ctx);
     await until(()=>existsSync(effect));
     const queued=await p.conversation.submit({type:'input',content:'queued during switch',whenBusy:'followUp'},ctx);
     const before=await p.operation({op:'capture'});
     const selected=await request('model-switch',{op:'model',...alternate});
-    assert.deepEqual(selected.current,alternate);
+    assert.deepEqual(selected.model,alternate);
     assert.equal(p.conversation.id,conversationId);
     assert.deepEqual(await p.operation({op:'capture'}),before);
     assert.deepEqual((await other.conversation.agent(ctx)).model,model);
@@ -264,7 +255,7 @@ test('provider switching preserves running tools, queued input, memory and the s
     const reopened=await Frame.open('model-switch',models,model);
     try {
       assert.equal(reopened.conversation.id,conversationId);
-      assert.deepEqual((await request('model-switch',{op:'model'})).current,alternate);
+      assert.deepEqual((await reopened.conversation.agent(ctx)).model,alternate);
       assert.equal((await reopened.harness.snapshot(Memory,reopened.conversation.id,ctx))?.notes,'preserved model memory');
       assert.equal((await (await reopened.conversation.submit({type:'input',content:'after reopening'},ctx)).wait(ctx)).status,'done');
       const messages=(await reopened.conversation.context(ctx)).messages;
@@ -288,8 +279,8 @@ test('native model thinking preferences apply on selection and preserve explicit
     p=await Frame.open('thinking-preferences',models,selected);
     const id=p.conversation.id;
     assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'medium');
-    await p.operation({op:'thinking',level:'high'});
     await p.close();p=undefined;
+    writeFrameSettings(paths('thinking-preferences').tools,{model:selected,thinkingLevel:'high'});
     p=await Frame.open('thinking-preferences',models,other);
     assert.equal(p.conversation.id,id);
     assert.deepEqual((await p.conversation.agent(ctx)).model,selected);
@@ -298,8 +289,8 @@ test('native model thinking preferences apply on selection and preserve explicit
     assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'high');
     await p.operation({op:'model',...selected});
     assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'medium');
-    await p.operation({op:'thinking',level:null});
     await p.close();p=undefined;
+    writeFrameSettings(paths('thinking-preferences').tools,{model:selected});
     p=await Frame.open('thinking-preferences',models,other);
     assert.equal((await p.conversation.agent(ctx)).thinkingLevel,'medium');
     assert.equal(provider.state.callCount,0);
@@ -524,9 +515,6 @@ test('model and thinking selection preserve opt-ins across reopening',async()=>{
   const id=frame.conversation.id;
   try {
     await frame.operation({op:'model',...alternate});
-    await frame.operation({op:'thinking',level:'high'});
-    assert.deepEqual(readFrameSettings(tools),{model:alternate,thinkingLevel:'high',...optIns});
-    await frame.operation({op:'thinking',level:null});
     assert.deepEqual(readFrameSettings(tools),{model:alternate,...optIns});
   } finally {await frame.close();}
   const reopened=await Frame.open(name,models,model);
@@ -536,24 +524,22 @@ test('model and thinking selection preserve opt-ins across reopening',async()=>{
     assert.equal(provider.state.callCount,0);
   } finally {await reopened.close();}
 });
-test('CLI frame IDs route explicitly and reject invalid IDs before changing a frame',async()=>{
+test('CLI frame IDs route explicitly and reject invalid IDs',async()=>{
   const current=await Frame.open('id-current',fixture().models,model);
   const receiver=await Frame.open('id-receiver',fixture().models,model);
   try {
-    assert.equal(current.id,'id-current');
-    const explicit=await runCli('memory',{id:receiver.id,PHILBY_FRAME:current.id,FIELD:'notes',PROMPT:'receiver memory'});
+    const explicit=await runCli('frame-config-lint',{id:receiver.id,PHILBY_FRAME:current.id});
     assert.equal(explicit.code,0,explicit.stderr);
-    const inferred=await runCli('memory',{PHILBY_FRAME:current.id,FIELD:'notes',PROMPT:'current memory'});
+    assert.match(explicit.stdout,/Frame id-receiver configuration valid\./);
+    const inferred=await runCli('frame-config-lint',{PHILBY_FRAME:current.id});
     assert.equal(inferred.code,0,inferred.stderr);
-    const status=await runCli('status',{id:receiver.id,PHILBY_FRAME:current.id});
-    assert.equal(status.code,0,status.stderr);
-    assert.equal(JSON.parse(status.stdout).id,receiver.id);
-    assert.equal(JSON.parse(status.stdout).memory.notes,'receiver memory');
-    const invalid=await runCli('memory',{id:'../id-receiver',PHILBY_FRAME:current.id,FIELD:'notes',PROMPT:'invalid overwrite'});
+    assert.match(inferred.stdout,/Frame id-current configuration valid\./);
+    const invalid=await runCli('frame-config-lint',{id:'../id-receiver',PHILBY_FRAME:current.id});
     assert.notEqual(invalid.code,0);
     assert.match(invalid.stderr,/Frame ID must be/);
-    assert.equal((await current.harness.snapshot(Memory,current.conversation.id,ctx))?.notes,'current memory');
-    assert.equal((await receiver.harness.snapshot(Memory,receiver.conversation.id,ctx))?.notes,'receiver memory');
+    const unknown=await runCli('nonexistent',{id:receiver.id});
+    assert.notEqual(unknown.code,0);
+    assert.match(unknown.stderr,/Unknown command: nonexistent/);
   } finally {await current.close();await receiver.close();}
 });
 test('close preserves queued work',async()=>{
@@ -1008,33 +994,6 @@ test('new session waits for in-flight input and admits later input into fresh co
     assert.doesNotMatch(current,/in-flight before reset/);
     assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
   }finally{release();t.mock.restoreAll();await p.close();}
-});
-test('CLI plan-set validates ACTIVE and preserves plan on empty exit',async()=>{
-  const f=fixture([fauxAssistantMessage('ok')]);
-  const p=await Frame.open('plan-cli',f.models,model);
-  try {
-    await p.operation({op:'plan-set',active:false,plan:'saved plan'});
-    const cliPath=new URL('../../dist/src/cli.js',import.meta.url).pathname;
-    const env={...process.env,PHILBY_FRAME:'plan-cli'};
-    const run=(args:string[],envVars:Record<string,string>,input?:string)=>new Promise<{code:number,stdout:string,stderr:string}>((resolve,reject)=>{
-      const child=spawn('node',['--disable-warning=ExperimentalWarning',cliPath,...args],{env:{...env,...envVars},stdio:['pipe','pipe','pipe']});
-      let stdout='',stderr='';
-      child.stdout.on('data',d=>stdout+=d);
-      child.stderr.on('data',d=>stderr+=d);
-      child.on('close',code=>resolve({code:code||0,stdout,stderr}));
-      if(input!==undefined) child.stdin.end(input); else child.stdin.end();
-    });
-    const bad=await run(['plan-set'],{ACTIVE:'invalid'},'');
-    assert.notEqual(bad.code,0);
-    const output=bad.stderr+bad.stdout;
-    assert.ok(output.includes('ACTIVE must be'),`Expected error about ACTIVE, got: ${output}`);
-    const emptyPlan=await run(['plan-set'],{ACTIVE:'0',PLAN:''},'');
-    assert.equal(emptyPlan.code,0);
-    assert.deepEqual(JSON.parse(emptyPlan.stdout),{active:false,plan:'saved plan'});
-    const newPlan=await run(['plan-set'],{ACTIVE:'0'},'1. new plan\n2. second step\n');
-    assert.equal(newPlan.code,0);
-    assert.deepEqual(JSON.parse(newPlan.stdout),{active:false,plan:'1. new plan\n2. second step\n'});
-  }finally{await p.close();}
 });
 test('plan-set preserves plan on empty exit via operation',async()=>{
   const f=fixture([fauxAssistantMessage('ok')]);

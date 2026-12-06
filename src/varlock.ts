@@ -41,7 +41,3 @@ export function loadConfiguration(paths:string[],env:NodeJS.ProcessEnv):{values:
   const files=[...new Set(graph.sources.filter(source=>source.enabled && typeof source.path==='string').map(source=>resolve(graph.basePath,source.path!)))];
   return {values,files};
 }
-
-export function loadEnvironment(paths:string[],env:NodeJS.ProcessEnv):NodeJS.ProcessEnv {
-  return loadConfiguration(paths,env).values;
-}
