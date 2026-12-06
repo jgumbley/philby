@@ -147,7 +147,7 @@ test('bare Make starts one selector without creating a frame and creates the fir
     await until(async()=>!!await running('alpha'));
     assert.deepEqual(frameNames(),['alpha']);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
-    assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'alpha');
+    await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha');
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 test('the selector reopens the saved frame and quit closes both frames after confirmation',async()=>{
