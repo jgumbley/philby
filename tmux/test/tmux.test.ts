@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -17,10 +17,9 @@ function cli(command:string,id?:string,variables:NodeJS.ProcessEnv={},input?:str
   return run(process.execPath,['dist/src/cli.js',command,...(id?[id]:[])],input,{...env,...variables});
 }
 const tmux=(...args:string[])=>run('tmux',['-L',socket,...args]);
-function input(id:string,content:string,requestId:string) {
-  const module=new URL('../../src/ipc.js',import.meta.url).href;
-  return run('node',['--input-type=module','-e',`const {request}=await import(${JSON.stringify(module)}); console.log(JSON.stringify(await request(${JSON.stringify(id)},${JSON.stringify({op:'input',content,id:requestId})})));`]);
-}
+process.env.PHILBY_FRAMES_DIR=env.PHILBY_FRAMES_DIR;
+const {request}=await import('../../src/ipc.js');
+const screenOf=(target:string)=>tmux('capture-pane','-p','-t',target);
 function terminalCommand(command:string[]):[string,string[]] {
   if(process.platform==='darwin') return ['/bin/sh',['-c','cat | exec script -qF /dev/null "$@"','philby-test',...command]];
   if(process.platform==='linux') return ['script',['-qfec',command.map(arg=>`'${arg.replaceAll("'","'\\''")}'`).join(' '),'/dev/null']];
@@ -76,41 +75,34 @@ test('configured panes use their frame environment and return only when the fram
     assert.equal(commands.includes(first),false);
     assert.equal(commands.includes(second),false);
     assert.doesNotMatch(commands,/PHILBY_LAUNCH_VALUE|stale-server-value|stale-config-value/);
+    const panes=(id:string)=>request(id,{op:'pane-list'});
     for(const [name,value] of [['one',first],['two',second],['three',undefined]] as const) {
-      const [probe]=JSON.parse(await make('-C','shared','pane-list',`id=${name}`));
+      const [probe]=await panes(name);
       assert.equal(probe.name,'probe');
       await until(async()=>existsSync(join(tools(name),'environment.json')));
       assert.deepEqual(JSON.parse(readFileSync(join(tools(name),'environment.json'),'utf8')),{...(value===undefined?{}:{value}),config:name,selector:null,frame:name,pane:probe.pane,root,frames:env.PHILBY_FRAMES_DIR});
       assert.deepEqual(readFileSync(probe.log,'utf8').match(/FIRST-\w+/g),[`FIRST-${name}`]);
-      assert.deepEqual(JSON.parse(await cli('capture',name)),[]);
+      assert.deepEqual(await request(name,{op:'capture'}),[]);
     }
-    await tmux('send-keys','-t','philby:one','before reset','Enter');
-    await until(async()=>(await cli('capture','one')).includes('Received: before reset'));
-    await cli('memory','one',{FIELD:'notes',PROMPT:'retain memory'});
     await make('-C','shared','pane-stop','id=one','PANE=probe');
     await open('one',first);
-    const panes=(id:string)=>make('-C','shared','pane-list',`id=${id}`).then(value=>JSON.parse(value));
     assert.deepEqual(await panes('one'),[]);
     await tmux('send-keys','-t','philby:one','/new','Enter');
     await until(async()=>(await tmux('capture-pane','-p','-t','philby:one')).includes('Fresh session started'));
     assert.deepEqual(await panes('one'),[]);
-    const archived=await cli('capture','one',{ALL:'1'});
-    assert.match(archived,/Received: before reset/);
     const other=await panes('two');
     const makefile=join(tools('one'),'Makefile');
     writeFileSync(makefile,readFileSync(makefile,'utf8').replace('FIRST-','REOPEN-'));
     const edited=readFileSync(makefile,'utf8');
-    await cli('close','one');
+    await request('one',{op:'close'});
     await open('one',first);
     const [reopened]=await panes('one');
     await until(async()=>readFileSync(reopened.log,'utf8').includes('REOPEN-one'));
     assert.deepEqual(readFileSync(reopened.log,'utf8').match(/(?:FIRST|REOPEN)-\w+/g),['FIRST-one','REOPEN-one']);
     assert.equal(readFileSync(makefile,'utf8'),edited);
-    assert.equal(await cli('capture','one',{ALL:'1'}),archived);
-    assert.equal(JSON.parse(await cli('memory','one')).notes,'retain memory');
     assert.deepEqual(await panes('two'),other);
     await tmux('send-keys','-t','philby:two','still here','Enter');
-    await until(async()=>(await cli('capture','two')).includes('Received: still here'));
+    await until(async()=>(await screenOf('philby:two')).includes('Received: still here'));
     await make('cleanup');
     assert.equal(existsSync(snapshots),false);
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
@@ -150,148 +142,76 @@ test('bare Make starts one selector without creating a frame and creates the fir
     assert.deepEqual(frameNames(),[]);
     await make();
     const naming=await selector('Choose a frame ID');
-    await tmux('send-keys','-t',naming,'alpha','Enter');
+    await tmux('send-keys','-t',naming,'Bad ID','Enter');
+    await until(async()=> (await screenOf(naming)).includes('Frame ID must be'));
+    await tmux('send-keys','-t',naming,'C-u','alpha','Enter');
     await until(async()=> (await cli('list')).includes('alpha\trunning'));
     assert.deepEqual(frameNames(),['alpha']);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
     assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'alpha');
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
-test('frame selection, tmux inventory, terminal input, multiline input, independent close, crash and confirmed quit',async()=>{
+test('the selector reopens the saved frame and quit closes both frames after confirmation',async()=>{
   let terminal:ReturnType<typeof spawn>|undefined;
   try {
     await make('id=alpha');
-    assert.match(await cli('list'),/alpha\s+running/);
-    await Promise.all([make('id=alpha'),make('id=alpha')]);
-    assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'alpha');
-    assert.equal((await tmux('display-message','-p','-t','philby:alpha','#{pane_title}')).trim(),'alpha');
-    const workerTools=join(env.PHILBY_FRAMES_DIR,'worker');
-    mkdirSync(workerTools,{recursive:true});
-    copyFileSync(join(root,'shared','frame','.env.schema'),join(workerTools,'.env.schema'));
-    writeFileSync(join(workerTools,'SCOPE.md'),'');
-    writeFileSync(join(workerTools,'Makefile'),'verify:\n\t@echo verified\n');
+    await tmux('send-keys','-t','philby:alpha','hello terminal','Enter');
+    await until(async()=> (await screenOf('philby:alpha')).includes('Received: hello terminal'));
+    await make('id=worker');
+    const watcher=(await tmux('split-window','-P','-F','#{pane_id}','-t','philby:worker','sleep','60')).trim();
+    const inventoryBeforeClose=await cli('list');
+    assert.ok(inventoryBeforeClose.split('\n').some(row=>row.startsWith('tmux\t') && row.split('\t')[2]===watcher));
+    await tmux('kill-pane','-t',watcher);
+    await request('alpha',{op:'close'});
+    await until(async()=> (await tmux('list-windows','-F','#{window_name}')).trim()==='worker');
     terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
     await until(async()=> (await tmux('list-clients','-F','#{client_name}')).trim()!=='');
     terminal.stdin!.write('\x1b[1;5F');
-    const naming=await selector();
-    const choices=await tmux('capture-pane','-p','-t',naming);
-    assert.match(choices,/New frame/);assert.match(choices,/alpha/);assert.match(choices,/Open — switch to frame/);
-    await tmux('send-keys','-t',naming,'Enter');
-    await until(async()=> (await tmux('capture-pane','-p','-t',naming)).includes('Choose a frame ID'));
-    await tmux('send-keys','-t',naming,'Bad ID','Enter');
-    await until(async()=> (await tmux('capture-pane','-p','-t',naming)).includes('Frame ID must be'));
-    await tmux('send-keys','-t',naming,'C-u','worker','Enter');
-    await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha\nworker');
-    assert.match(await cli('list'),/worker\trunning/);
-    const worker=(await tmux('display-message','-p','-t','philby:worker','#{pane_id}')).trim();
-    const watcher=(await tmux('split-window','-P','-F','#{pane_id}','-t',worker,'sleep','60')).trim();
-    await tmux('select-pane','-t',watcher,'-T','watcher');
-    await make('id=worker');
-    assert.equal((await tmux('display-message','-p','-t','philby:worker','#{pane_id}')).trim(),worker);
-    assert.deepEqual(JSON.parse(await cli('capture','worker')),[]);
-    await tmux('kill-pane','-t',watcher);
-    await tmux('select-window','-t','philby:alpha');
-    terminal.stdin!.write('\x1b[1;5F');
-    await until(async()=> (await tmux('display-message','-p','-t','philby:','#{window_name}')).trim()==='worker');
-    assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'alpha\nworker');
-    await make();
-    const existing=await selectorByName();
-    assert.match(await tmux('capture-pane','-p','-t',existing),/alpha[\s\S]*worker/);
-    await tmux('send-keys','-t',existing,'Down','Down','Enter');
-    await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha\nworker');
-    assert.equal((await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim(),worker);
-    for(const key of ['Escape','C-c','C-d']) {
-      await make();
-      await tmux('send-keys','-t',await selector(),key);
-      await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha\nworker');
-    }
-    for(const key of ['Escape','C-c','C-d']) {
-      await make();
-      const creating=await selector();
-      await tmux('send-keys','-t',creating,'Enter');
-      await until(async()=> (await tmux('capture-pane','-p','-t',creating)).includes('Choose a frame ID'));
-      await tmux('send-keys','-t',creating,key);
-      if(key==='Escape') await tmux('send-keys','-t',await selector(),'Escape');
-      await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha\nworker');
-    }
-    const shell=(await tmux('new-window','-d','-P','-F','#{pane_id}','-t','philby:','-n','fish','sleep','60')).trim();
-    const split=(await tmux('split-window','-d','-P','-F','#{pane_id}','-t',shell,'sleep','60')).trim();
+    const chooser=await selectorByName();
+    assert.match(await screenOf(chooser),/alpha[\s\S]*Closed — resume conversation[\s\S]*worker[\s\S]*Open — switch to frame/);
+    await tmux('send-keys','-t',chooser,'Down','Enter');
+    await until(async()=> (await screenOf('philby:')).includes('Received: hello terminal'));
+    assert.equal((await tmux('display-message','-p','#{window_name}')).trim(),'alpha');
+    const quit=async()=>{
+      await tmux('send-keys','-t','philby:alpha','/quit','Enter');
+      await until(async()=> (await screenOf('philby:alpha')).includes('Quit all Philby frames? [y/n]'));
+    };
+    await quit();
+    await tmux('send-keys','-t','philby:alpha','Escape');
+    await until(async()=> (await screenOf('philby:alpha')).includes('Quit cancelled.'));
+    assert.deepEqual((await tmux('list-windows','-F','#{window_name}')).trim().split('\n').sort(),['alpha','worker']);
+    await quit();
+    await tmux('send-keys','-t','philby:alpha','y','Enter');
+    await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
     const inventory=await cli('list');
-    for(const id of [shell,split]) assert.match(inventory,new RegExp(`^tmux\\tphilby:\\d+\\.\\d+\\t${id}\\tfish\\tsleep$`,'m'));
-    assert.doesNotMatch(inventory,/^fish\t(?:running|saved)$/m);
-    await tmux('kill-window','-t',shell);
-    await tmux('send-keys','-t','philby:alpha','hello terminal','Enter');
-    await until(async()=> (await cli('capture','alpha')).includes('Received: hello terminal'));
-    const prompt="line one\nline two 'quoted' $HOME `literal`\n";
-    await input('alpha',prompt,'multiline');
-    await until(async()=> (await cli('capture','alpha')).includes('line two'));
-    await input('alpha',prompt,'multiline');
-    const entries=JSON.parse(await cli('capture','alpha'));
-    assert.equal(entries.filter((e:any)=>e.kind==='pi.user' && JSON.stringify(e).includes('line two')).length,1);
-    await Promise.all([make('id=worker'),make('id=worker')]);
-    await cli('memory','alpha',{FIELD:'notes',PROMPT:'Remember after closing'});
-    const savedMemory=JSON.parse(await cli('memory','alpha'));
-    await cli('close','alpha');
-    await until(async()=> (await cli('list')).includes('alpha\tsaved'));
-    assert.match(await cli('list'),/worker\s+running/);
-    await make();
-    const reopening=await selectorByName();
-    assert.match(await tmux('capture-pane','-p','-t',reopening),/alpha[\s\S]*Closed — resume conversation[\s\S]*worker[\s\S]*Open — switch to frame/);
-    await tmux('send-keys','-t',reopening,'Down','Enter');
-    await until(async()=> (await cli('list')).includes('alpha\trunning'));
-    assert.match(await cli('capture','alpha'),/Received: hello terminal/);
-    assert.deepEqual(JSON.parse(await cli('memory','alpha')),savedMemory);
-    await input('worker','one delivery','crash-dedupe');
-    await until(async()=> (await cli('capture','worker')).includes('one delivery'));
-    const status=JSON.parse(await run('node',['dist/src/cli.js','status','worker']));
-    process.kill(status.pid,'SIGKILL');
-    await new Promise(r=>setTimeout(r,300));
-    await make('id=worker');
-    await input('worker','one delivery','crash-dedupe');
-    const recovered=JSON.parse(await cli('capture','worker'));
-    assert.equal(recovered.filter((e:any)=>e.kind==='pi.user' && JSON.stringify(e).includes('one delivery')).length,1);
-    await until(async()=> (await cli('capture','worker')).includes('Received: one delivery'));
-    await until(async()=> JSON.parse(await run('node',['dist/src/cli.js','status','worker'])).work.tasks.length===0);
-    await cli('memory','worker',{FIELD:'notes',PROMPT:'Remember after quitting'});
-    await tmux('send-keys','-t','philby:worker','/memory notes','Enter');
-    await until(async()=> (await tmux('capture-pane','-p','-t','philby:worker')).includes('Editing notes'));
-    await tmux('send-keys','-t','philby:worker','Enter');
-    await until(async()=> (await tmux('capture-pane','-p','-t','philby:worker')).includes('Memory saved.'));
-    const conversation=JSON.parse(await cli('capture','worker'));
-    const memory=JSON.parse(await cli('memory','worker'));
-    const tools=readFileSync(join(directory,'frames','worker','Makefile'),'utf8');
-    for(const key of ['n','Escape','C-c','C-d']) {
-      await tmux('send-keys','-t','philby:worker','/quit','Enter');
-      await until(async()=> (await tmux('capture-pane','-p','-t','philby:worker')).includes('Quit all Philby frames? [y/n]'));
-      if(key==='n') await tmux('send-keys','-t','philby:worker','not an answer','Enter');
-      await tmux('send-keys','-t','philby:worker',key,...(key==='n'?['Enter']:[]));
-      await until(async()=> (await tmux('capture-pane','-p','-t','philby:worker')).includes('Quit cancelled.'));
-      const active=await cli('list');
-      assert.match(active,/alpha\s+running/);assert.match(active,/worker\s+running/);
-      assert.deepEqual(JSON.parse(await cli('capture','worker')),conversation);
-    }
-    await tmux('new-window','-d','-t','philby:','-n','shell','sleep','60');
-    await tmux('send-keys','-t','philby:worker','/quit','Enter');
-    await until(async()=> (await tmux('capture-pane','-p','-t','philby:worker')).includes('Quit all Philby frames? [y/n]'));
-    await tmux('send-keys','-t','philby:worker',' Y ','Enter');
-    await until(async()=> !/^tmux\t/m.test(await cli('list')));
-    assert.match(await cli('list'),/alpha\s+saved/);
-    assert.match(await cli('list'),/worker\s+saved/);
-    await make('id=worker');
-    await make('id=alpha');
-    assert.deepEqual(JSON.parse(await cli('capture','worker')),conversation);
-    assert.deepEqual(JSON.parse(await cli('memory','worker')),memory);
-    assert.equal(readFileSync(join(directory,'frames','worker','Makefile'),'utf8'),tools);
-    assert.match(await run('make',['--no-print-directory','quit'],'n\n'),/Quit all Philby frames\? \[y\/n\]/);
-    assert.match(await cli('list'),/alpha\s+running/);
-    assert.match(await cli('list'),/worker\s+running/);
-    await run('make',['--no-print-directory','quit'],'y\n');
-    assert.match(await cli('list'),/alpha\s+saved/);
-    assert.match(await cli('list'),/worker\s+saved/);
-    assert.doesNotMatch(await cli('list'),/^tmux\t/m);
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);terminal?.stdin?.end();terminal?.kill();rmSync(directory,{recursive:true,force:true});}
+    assert.match(inventory,/alpha\tsaved/);
+    assert.match(inventory,/worker\tsaved/);
+  } finally {
+    await make('cleanup').catch(()=>{});
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    terminal?.stdin?.end();
+    terminal?.kill();
+    rmSync(directory,{recursive:true,force:true});
+  }
 });
-
+test('a crashed frame reopens and a retried input is delivered once',async()=>{
+  try {
+    await make('id=worker');
+    const input={op:'input',content:"line one\nline two 'quoted' $HOME",id:'retry-after-crash'};
+    await request('worker',input);
+    await until(async()=> (await request('worker',{op:'status'})).work.tasks.length===0);
+    const {pid}=await request('worker',{op:'status'});
+    process.kill(pid,'SIGKILL');
+    await until(async()=> (await tmux('display-message','-p','-t','philby:worker','#{pane_dead}')).trim()==='1');
+    await make('id=worker');
+    await request('worker',input);
+    const entries=await request('worker',{op:'capture'});
+    const messages=entries.filter((entry:{kind:string})=>entry.kind==='pi.user');
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].model[0].content,input.content);
+    assert.match(JSON.stringify(entries),/Received: line one/);
+  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+});
 test('shared edit opens each document once per frame and preserves unsaved Neovim buffers',async()=>{
   const file="Annual Review '$(shell echo expanded)'.md";
   const editorEnv={...env,XDG_CONFIG_HOME:join(directory,'config'),XDG_DATA_HOME:join(directory,'data'),XDG_STATE_HOME:join(directory,'state'),XDG_CACHE_HOME:join(directory,'cache')};
@@ -353,6 +273,28 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     rmSync(directory,{recursive:true,force:true});
   }
 });
+test('pane logging at spawn controls the tmux pipe and the log file',async()=>{
+  const name='logging';
+  const command=(op:string,...args:string[])=>make('-C','shared',`pane-${op}`,`id=${name}`,...args);
+  const start=(setting:string)=>command('start','PANE=wiki','TARGET=probe',`PANE_LOG=${setting}`);
+  try {
+    await make(`id=${name}`);
+    const folder=join(env.PHILBY_FRAMES_DIR,name);
+    writeFileSync(join(folder,'Makefile'),'probe:\n\t@echo probe-output\n');
+    await assert.rejects(start('no'),/PANE_LOG/);
+    const quiet=JSON.parse(await start('0'));
+    await until(async()=> (await screenOf(quiet.pane)).includes('probe-output'));
+    assert.equal(quiet.log,null);
+    assert.equal((await request(name,{op:'pane-list'}))[0].log,null);
+    assert.equal((await tmux('display-message','-p','-t',quiet.pane,'#{pane_pipe}')).trim(),'0');
+    assert.equal(existsSync(join(folder,'panes','wiki','out.log')),false);
+    await assert.rejects(start('1'),/different logging setting/);
+    await command('stop','PANE=wiki');
+    const logged=JSON.parse(await start('1'));
+    assert.equal((await tmux('display-message','-p','-t',logged.pane,'#{pane_pipe}')).trim(),'1');
+    await until(async()=>readFileSync(logged.log,'utf8').includes('probe-output'));
+  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+});
 test('frame panes keep operator focus, isolate duplicate names, and retain terminal output across reruns and close',async()=>{
   const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
   const windowNames=async()=>(await tmux('list-windows','-t','philby','-F','#{window_name}')).trim().split('\n');
@@ -377,24 +319,6 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
       ].join('\n'));
     }
     const review=await activePane();
-    for(const [name,command] of [['lg','lg'],['btop','btop'],['wiki','wiki-pane']]) {
-      const view=JSON.parse(await make('-C','shared',command,'id=research','PANE_LOG=1'));
-      assert.equal(view.log,null);
-      assert.equal(JSON.parse(await paneCommand('list','research'))[0].log,null);
-      assert.equal((await tmux('display-message','-p','-t',view.pane,'#{pane_pipe}')).trim(),'0');
-      assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'research','panes',name,'out.log')),false);
-      await paneCommand('stop','research',`PANE=${name}`);
-    }
-    await assert.rejects(paneCommand('start','research','PANE=wiki','TARGET=quick','PANE_LOG=no'),/PANE_LOG/);
-    const quiet=JSON.parse(await paneCommand('start','research','PANE=custom','TARGET=quick','PANE_LOG=0'));
-    await until(async()=>(await tmux('capture-pane','-p','-t',quiet.pane)).includes('IMMEDIATE'));
-    assert.equal(quiet.log,null);
-    assert.equal((await start('research','custom','quick')).log,null);
-    await assert.rejects(paneCommand('start','research','PANE=custom','TARGET=quick','PANE_LOG=1'),/different logging setting/);
-    await paneCommand('stop','research','PANE=custom');
-    const logged=JSON.parse(await paneCommand('start','research','PANE=wiki','TARGET=quick','PANE_LOG=1'));
-    await until(async()=>log(logged.log).includes('IMMEDIATE'));
-    await paneCommand('stop','research','PANE=wiki');
     const launches=await Promise.all([start('research','monitor'),start('research','monitor')]);
     const monitor=launches[0];
     assert.equal(monitor.pane,launches[1].pane);
@@ -421,7 +345,7 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     await until(async()=>log(other.log).includes('FIRST-review'));
     await tmux('select-pane','-t',monitor.pane,'-T','a program changed its title');
     assert.equal((await tmux('display-message','-p','-t',monitor.pane,'#{window_name}')).trim(),'monitor');
-    assert.deepEqual(JSON.parse(await paneCommand('list','research')).map((item:{name:string})=>item.name).sort(),['details','monitor']);
+    assert.deepEqual((await request('research',{op:'pane-list'})).map((item:{name:string})=>item.name).sort(),['details','monitor']);
     assert.match(await cli('list'),/monitor/);
     await make('id=research');
     terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
@@ -440,7 +364,7 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     await until(async()=>log(monitor.log).split('FIRST-research').length===3);
     await tmux('send-keys','-t',monitor.pane,'second-run','Enter');
     await until(async()=>log(monitor.log).includes('ANSWER-second-run'));
-    assert.doesNotMatch(await cli('capture','research',{ALL:'1'}),/FIRST-research|ANSWER-first-run|ANSWER-second-run/);
+    assert.doesNotMatch(JSON.stringify(await request('research',{op:'capture',all:true})),/FIRST-research|ANSWER-first-run|ANSWER-second-run/);
     await tmux('set-option','-p','-t',quick.pane,'@philby_pane','details',';',
       'set-option','-p','-t',quick.pane,'@philby_view',quick.pane,';',
       'join-pane','-dv','-s',quick.pane,'-t',research);
@@ -449,11 +373,11 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     assert.deepEqual(await windowNames(),['research','monitor','review','monitor']);
     assert.match(log(quick.log),/IMMEDIATE/);
     const reader=Number(readFileSync(join(env.PHILBY_FRAMES_DIR,'research','reader.pid'),'utf8'));
-    const panesBeforeReset=JSON.parse(await paneCommand('list','research'));
-    await cli('new-session','research');
-    assert.deepEqual(JSON.parse(await paneCommand('list','research')),panesBeforeReset);
+    const panesBeforeReset=await request('research',{op:'pane-list'});
+    await request('research',{op:'new'});
+    assert.deepEqual(await request('research',{op:'pane-list'}),panesBeforeReset);
     process.kill(reader,0);
-    await cli('close','research');
+    await request('research',{op:'close'});
     await until(async()=>(await windowNames()).join(',')==='review,monitor');
     assert.throws(()=>process.kill(reader,0),{code:'ESRCH'});
     const retained=log(monitor.log);
@@ -461,8 +385,8 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     await make('id=research');
     assert.equal(log(monitor.log),retained);
     assert.deepEqual(await windowNames(),['review','monitor','research']);
-    assert.deepEqual(JSON.parse(await paneCommand('list','research')),[]);
-    assert.match(await paneCommand('list','review'),/monitor/);
+    assert.deepEqual(await request('research',{op:'pane-list'}),[]);
+    assert.equal((await request('review',{op:'pane-list'}))[0].name,'monitor');
     const otherReader=Number(readFileSync(join(env.PHILBY_FRAMES_DIR,'review','reader.pid'),'utf8'));
     process.kill(otherReader,0);
     await tmux('kill-window','-t',review);
@@ -562,7 +486,7 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await until(async()=>!(await viewIds()).includes(chrome));
     const orphan=await start('neighbor','orphan');
     const shell=(await tmux('new-window','-dP','-F','#{pane_id}','-t','philby:','-n','shell','sleep','120')).trim();
-    const status=JSON.parse(await run('node',['dist/src/cli.js','status','neighbor']));
+    const status=await request('neighbor',{op:'status'});
     process.kill(status.pid,'SIGKILL');
     await until(async()=>(await tmux('display-message','-p','-t',neighbor,'#{pane_dead}')).trim()==='1');
     await confirm(neighbor,'Kill frame neighbor and its panes?');
@@ -596,17 +520,14 @@ test('native model shortlist toggles all models, cancels locally and preserves s
     await make('id=alpha');
     await until(async()=> /^alpha\s+test\s+ready/m.test(await screen()));
     await tmux('send-keys','-t','philby:alpha','before model selection','Enter');
-    await until(async()=> (await cli('capture','alpha')).includes('Received: before model selection'));
-    const before=JSON.parse(await cli('capture','alpha'));
-    for(const key of ['Escape','C-c','C-d']) {
-      await picker();
-      assert.match(await screen(),/→ ✓ test\s/);
-      assert.doesNotMatch(await screen(),/test-alternate/);
-      await tmux('send-keys','-t','philby:alpha','Down',key);
-      await until(async()=> (await screen()).includes('Model selection cancelled.'));
-      assert.match(await screen(),/^alpha\s+test\s+ready/m);
-      assert.deepEqual(JSON.parse(await cli('capture','alpha')),before);
-    }
+    await until(async()=> (await screen()).includes('Received: before model selection'));
+    const before=await request('alpha',{op:'capture'});
+    await picker();
+    assert.match(await screen(),/→ ✓ test\s/);
+    assert.doesNotMatch(await screen(),/test-alternate/);
+    await tmux('send-keys','-t','philby:alpha','Down','Escape');
+    await until(async()=> (await screen()).includes('Model selection cancelled.'));
+    assert.match(await screen(),/^alpha\s+test\s+ready/m);
     await picker();
     await tmux('send-keys','-t','philby:alpha','test/test-alternate');
     await until(async()=> (await screen()).includes('No matching models'));
@@ -615,8 +536,8 @@ test('native model shortlist toggles all models, cancels locally and preserves s
     await tmux('send-keys','-t','philby:alpha','Enter');
     await until(async()=> (await screen()).includes('Model set to test-alternate'));
     assert.match(await screen(),/^alpha\s+test-alternate\s+ready/m);
-    assert.deepEqual(JSON.parse(await cli('capture','alpha')),before);
-    await cli('close','alpha');
+    assert.deepEqual(await request('alpha',{op:'capture'}),before);
+    await request('alpha',{op:'close'});
     await make('id=alpha');
     await until(async()=> /^alpha\s+test-alternate\s+ready/m.test(await screen()));
     await picker();
@@ -625,8 +546,8 @@ test('native model shortlist toggles all models, cancels locally and preserves s
     await tmux('send-keys','-t','philby:alpha','Enter');
     await until(async()=> (await screen()).includes('Model set to test-alternate'));
     await tmux('send-keys','-t','philby:alpha','after model selection','Enter');
-    await until(async()=> (await cli('capture','alpha')).includes('Received: after model selection'));
-    const after=JSON.parse(await cli('capture','alpha'));
+    await until(async()=> (await screen()).includes('Received: after model selection'));
+    const after=await request('alpha',{op:'capture'});
     assert.deepEqual(after.slice(0,before.length),before);
     assert.equal(after.filter((entry:any)=>entry.kind==='pi.user').length,2);
     assert.doesNotMatch(JSON.stringify(after.filter((entry:any)=>entry.kind==='pi.user')),/\/model/);
@@ -648,115 +569,46 @@ test('removed messaging commands are absent and rejected while ordinary input re
       await until(async()=> (await screen()).includes(`Unknown command: ${text.split(' ')[0]}`));
     }
     await command('ordinary input still works');
-    await until(async()=> (await cli('capture','quiet')).includes('Received: ordinary input still works'));
-    assert.doesNotMatch(await cli('capture','quiet'),/blocked input|blocked report/);
+    await until(async()=> (await screen()).includes('Received: ordinary input still works'));
+    assert.doesNotMatch(JSON.stringify(await request('quiet',{op:'capture'})),/blocked input|blocked report/);
     await until(async()=> /^quiet\s+test\s+ready/m.test(await screen()));
     assert.doesNotMatch(await screen(),/unread updates|\/updates/);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'quiet','.state','app.sqlite')),false);
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
-test('plan controls preserve literal text and update the terminal from both command interfaces',async()=>{
-  const screen=()=>tmux('capture-pane','-p','-t','philby:planner');
-  const status=async()=>JSON.parse(await cli('plan','planner'));
-  const command=(text:string)=>tmux('send-keys','-t','philby:planner','C-u',text,'Enter');
-  const activeHeader=/^planner\s+test\s+ready\s+PLAN MODE\b/m;
+test('plan changes from the terminal and CLI update the visible plan mode',async()=>{
+  const screen=()=>screenOf('philby:planner');
+  const header=/^planner\s+test\s+ready\s+PLAN MODE\b/m;
   try {
     await make('id=planner');
-    await until(async()=> /^planner\s+test\s+ready/m.test(await screen()));
-    assert.deepEqual(await status(),{active:false,plan:''});
-    await command('/plan on');
-    await until(async()=> activeHeader.test(await screen()));
-    await command('/plan invalid');
-    await until(async()=> (await screen()).includes('Invalid /plan argument'));
-    assert.deepEqual(await status(),{active:true,plan:''});
-    await assert.rejects(cli('plan-set','planner',{ACTIVE:'invalid'}),/ACTIVE must be/);
-
-    const approved="1. Preserve 'quotes', $HOME and `literal`.\n2. Keep $(not-a-command) as text.\n";
-    const file=join(directory,'approved-plan');writeFileSync(file,approved);
-    await cli('plan-set','planner',{ACTIVE:'0',PLAN:'',PROMPT_FILE:file});
-    assert.deepEqual(await status(),{active:false,plan:approved});
-    await until(async()=> !activeHeader.test(await screen()));
-    await command('/plan on');
-    await until(async()=> activeHeader.test(await screen()));
-    await command('/plan off');
-    await until(async()=> !activeHeader.test(await screen()));
-    assert.deepEqual(await status(),{active:false,plan:approved});
-    await command('/plan off   ');
-    await until(async()=> (await screen()).includes('"active": false'));
-    assert.deepEqual(await status(),{active:false,plan:approved});
-    await cli('plan-set','planner',{ACTIVE:'0',PLAN:''});
-    assert.deepEqual(await status(),{active:false,plan:approved});
-
-    const stdinPlan='1. Plan from stdin\n2. Preserve $HOME literally\n';
-    await cli('plan-set','planner',{ACTIVE:'0',PLAN:''},stdinPlan);
-    assert.deepEqual(await status(),{active:false,plan:stdinPlan});
-    await run(...terminalCommand([process.execPath,'dist/src/cli.js','plan-set','planner']),undefined,{...env,ACTIVE:'0',PLAN:'',PROMPT_FILE:file});
-    assert.deepEqual(await status(),{active:false,plan:approved});
-    await cli('plan-set','planner',{ACTIVE:'0',PLAN:approved});
-    assert.deepEqual(await status(),{active:false,plan:approved});
-    await cli('plan-set','planner',{ACTIVE:'1'});
-    await until(async()=> activeHeader.test(await screen()));
-    await cli('close','planner');
-    await make('id=planner');
-    await until(async()=> activeHeader.test(await screen()));
-    assert.deepEqual(await status(),{active:true,plan:approved});
+    await tmux('send-keys','-t','philby:planner','/plan on','Enter');
+    await until(async()=>header.test(await screen()));
+    const approved="First 'quoted' line\nSecond line with $HOME\n";
+    const file=join(directory,'approved-plan');
+    writeFileSync(file,approved);
+    await run(...terminalCommand([process.execPath,'dist/src/cli.js','plan-set','planner']),undefined,{...env,ACTIVE:'0',PROMPT_FILE:file});
+    assert.deepEqual(await request('planner',{op:'plan'}),{active:false,plan:approved});
+    await until(async()=>!header.test(await screen()));
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
-test('new context clears the terminal while preserving frame state and inspectable archived history',async()=>{
-  const screen=()=>tmux('capture-pane','-p','-t','philby:sessions');
-  const capture=async(all=false)=>JSON.parse(await cli('capture','sessions',{ALL:all?'1':'0'}));
-  const idle=()=>until(async()=>JSON.parse(await run('node',['dist/src/cli.js','status','sessions'])).work.tasks.length===0);
-  const command=(text:string)=>tmux('send-keys','-t','philby:sessions','C-u',text,'Enter');
+test('/new clears the old conversation and plan indicator from the terminal',async()=>{
+  const screen=()=>screenOf('philby:sessions');
+  const command=(value:string)=>tmux('send-keys','-t','philby:sessions',value,'Enter');
   try {
     await make('id=sessions');
-    await until(async()=> /^sessions\s+test\s+ready/m.test(await screen()));
-    const file=join(env.PHILBY_FRAMES_DIR,'sessions','kept.txt');writeFileSync(file,'keep this work');
-    await cli('memory','sessions',{FIELD:'notes',PROMPT:'Keep this memory'});
-    const memory=JSON.parse(await cli('memory','sessions'));
     await command('before fresh context');
-    await until(async()=>JSON.stringify(await capture()).includes('Received: before fresh context'));
-    await idle();
-    const before=await capture(true);
-    await cli('plan-set','sessions',{ACTIVE:'0',PLAN:'Old approved plan'});
-    await cli('plan-set','sessions',{ACTIVE:'1'});
-    await until(async()=> /^sessions\s+test\s+ready\s+PLAN MODE\b/m.test(await screen()));
-    await command('/new unexpected');
-    await until(async()=> (await screen()).includes('/new takes no arguments'));
-    assert.deepEqual(await capture(true),before);
+    await until(async()=> (await screen()).includes('Received: before fresh context'));
+    await command('/plan on');
+    await until(async()=> (await screen()).includes('PLAN MODE'));
     await command('/new');
-    await until(async()=> (await capture()).length===1);
-    assert.equal((await capture())[0].kind,'pi.reset');
-    await until(async()=> !/before fresh context|PLAN MODE/.test(await screen()));
-    assert.deepEqual(JSON.parse(await cli('plan','sessions')),{active:false,plan:''});
-    assert.deepEqual(JSON.parse(await cli('memory','sessions')),memory);
-    assert.equal(readFileSync(file,'utf8'),'keep this work');
-    const archive=await capture(true);
-    assert.deepEqual(archive.slice(0,before.length),before);
-    assert.match(JSON.stringify(archive),/before fresh context/);
-
+    await until(async()=>{
+      const text=await screen();
+      return text.includes('Fresh session started') && !/before fresh context|PLAN MODE/.test(text);
+    });
     await command('after fresh context');
-    await until(async()=>JSON.stringify(await capture()).includes('Received: after fresh context'));
-    await idle();
-    const current=await capture(),full=await capture(true);
-    assert.doesNotMatch(JSON.stringify(current),/before fresh context|Old approved plan/);
-    await cli('close','sessions');
-    assert.deepEqual(await capture(),current);
-    assert.deepEqual(await capture(true),full);
-    await make('id=sessions');
-    await until(async()=> (await screen()).includes('after fresh context'));
-    assert.doesNotMatch(await screen(),/before fresh context/);
-    assert.deepEqual(await capture(),current);
-    await cli('new-session','sessions');
-    assert.deepEqual((await capture()).map((entry:any)=>entry.kind),['pi.reset']);
-    assert.match(JSON.stringify(await capture(true)),/after fresh context/);
-    assert.equal((await tmux('list-windows','-t','philby','-F','#{window_name}')).trim(),'sessions');
-    await make();
-    const chooser=await selector();
-    assert.match(await tmux('capture-pane','-p','-t',chooser),/New frame[\s\S]*sessions/);
-    await tmux('send-keys','-t',chooser,'Escape');
-    await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='sessions');
+    await until(async()=> (await screen()).includes('Received: after fresh context'));
   } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 

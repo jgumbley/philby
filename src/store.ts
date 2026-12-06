@@ -7,8 +7,6 @@ import { tmpdir } from 'node:os';
 import { root } from './config.js';
 
 export { root };
-if(process.env.PHILBY_HOME) throw Error('PHILBY_HOME is no longer supported; use PHILBY_FRAMES_DIR for complete frame directories');
-if(process.env.PHILBY_PANES_DIR) throw Error('PHILBY_PANES_DIR was renamed to PHILBY_FRAMES_DIR; migrate the directory with env -u PHILBY_PANES_DIR INPUT=old-directory node dist/src/cli.js migrate');
 export const framesRoot = resolve(process.env.PHILBY_FRAMES_DIR || join(root,'frames'));
 export const shortHash = (value: string, length = 16) => createHash('sha256').update(value).digest('hex').slice(0, length);
 export const runtimeDir = join(tmpdir(), `philby-${process.getuid!()}-${shortHash(framesRoot)}`);
@@ -19,9 +17,6 @@ export function validateFrameId(value: string) {
 }
 export function paths(id: string) {
   validateFrameId(id);
-  if(existsSync(join(root,'.philby','frames',id))) throw Error(`Frame ${id} has unsupported legacy state; migrate it with a prior Philby version before opening`);
-  if(existsSync(join(root,'.philby','panes',id))) throw Error(`Frame ${id} has unsupported legacy state; migrate it with a prior Philby version before opening`);
-  if(!process.env.PHILBY_FRAMES_DIR && existsSync(join(root,'panes'))) throw Error('Legacy panes/ directory exists; run node dist/src/cli.js migrate before opening frames');
   const tools = join(framesRoot, id);
   const state = join(tools, '.state');
   const socketDir = runtimeDir;

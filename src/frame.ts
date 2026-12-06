@@ -1,12 +1,11 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { createRegistry, defineDoc, defineExtension, section, wrapTool, configure, Harness, AgentDoc, LiveDoc, InboxDoc, ResetEntry, ROOT_CONVERSATION_ID, type Conversation, type ToolRegistration } from '@earendil-works/pi-durable';
-import { createModels } from '@earendil-works/pi-ai';
+import { createRegistry, defineDoc, defineExtension, section, wrapTool, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation, type ToolRegistration } from '@earendil-works/pi-durable';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { join } from 'node:path';
-import { constants, copyFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { lock, prepare, paths, root, framesRoot } from './store.js';
 import { listen, type Command } from './ipc.js';
@@ -96,7 +95,7 @@ export class Frame {
     try {
       const database=join(dirs.state,'durable.sqlite');
       const saved=readFrameSettings(dirs.tools);
-      if(!saved && existsSync(database)) throw Error(`Missing .state/settings.json; run make frame-config-migrate id=${id}`);
+      if(!saved && existsSync(database)) throw Error('Missing .state/settings.json');
       const environment=frameEnvironment(dirs.tools,id,framesRoot);
       if(!models) {
         applyEnvironment(environment);
@@ -131,16 +130,6 @@ export class Frame {
       p.conversation = await p.harness.root(ctx, {init:(tx,id)=>configure(tx,id,{model:selected,cwd:dirs.tools})});
       await p.conversation.configure({model:selected,thinkingLevel:p.configuration.thinkingLevel},ctx);
       await p.conversation.commit(async tx => { await tx.doc(Memory,p.conversation.id); await tx.doc(PlanMode,p.conversation.id); },ctx);
-      const work=await p.harness.inspect(ctx);
-      for(const {record} of work.tasks.filter(task=>task.record.kind==='philby.startup')) {
-        const input=work.submissions.find(item=>item.requestId===`startup:${record.id}` && item.conversationId===record.conversationId);
-        if(input?.status==='queued') await p.harness.abortSubmission(input.id,ctx);
-        if(input?.status==='placed') {
-          const live=await p.harness.snapshot(LiveDoc,input.conversationId,ctx);
-          if(live?.run?.inputs.length===1 && live.run.inputs[0]===input.id) await p.harness.abortTask(live.run.taskId,ctx);
-        }
-        await p.harness.abortTask(record.id,ctx);
-      }
       for(const name of new Set(environment.PANES?.match(/\S+/g))) await p.operation({op:'pane-start',name,target:name,source:'frame'});
       p.server = await listen(id, c => p.operation(c));
       p.harness.resume();
@@ -306,26 +295,4 @@ export class Frame {
     })();
     return this.closure;
   }
-}
-
-export async function migrateFrameSettings(id:string) {
-  if(!existsSync(join(paths(id).state,'durable.sqlite'))) throw Error(`Frame ${id} has no saved conversation; open it to initialize settings`);
-  const release=lock(id);
-  try {
-    const directory=paths(id).tools;
-    if(readFrameSettings(directory)) return {id,migrated:false};
-    const database=join(paths(id).state,'durable.sqlite');
-    if(!existsSync(database)) throw Error(`Frame ${id} has no saved conversation; open it to initialize settings`);
-    const harness=await Harness.open(await openNodeSqliteStorage(database),{models:createModels(),registry:createRegistry()},ctx);
-    try {
-      const conversation=await harness.conversation(ROOT_CONVERSATION_ID,ctx);
-      if(!conversation) throw Error(`Frame ${id} has no saved conversation`);
-      const saved=await harness.snapshot(AgentDoc,conversation.id,ctx);
-      if(!saved?.model) throw Error(`Frame ${id} has no saved model`);
-      const schema=join(directory,'.env.schema');
-      if(!existsSync(schema)) copyFileSync(join(root,'shared','frame','.env.schema'),schema,constants.COPYFILE_EXCL);
-      writeFrameSettings(directory,{model:saved.model,...(saved.thinkingLevel===undefined?{}:{thinkingLevel:saved.thinkingLevel})});
-      return {id,migrated:true};
-    } finally {await harness.close(ctx);}
-  } finally {release();}
 }

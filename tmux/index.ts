@@ -48,7 +48,7 @@ function launch(action:string,...args:string[]) {
   return [process.execPath,'--disable-warning=ExperimentalWarning',launcher,environmentFile,action,...args].map(quote).join(' ');
 }
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-export function installCloseBinding() {
+function installCloseBinding() {
   tmux(['set-option','-g','@philby_close_view',launch('close-view'),';',
     'source-file',join(root,'tmux','close.conf')]);
 }
@@ -152,14 +152,10 @@ function identifyOwner(window:string,pane:string,id:string) {
     'set-option','-w','-t',window,'@philby_agent',pane]);
 }
 function ownerWindow(id:string) {
-  const rows=paneList('#{session_name}\t#{window_id}\t#{window_name}\t#{pane_id}\t#{pane_title}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_pane}\t#{pane_start_command}').split('\n').map(line=>line.split('\t'));
-  const found=rows.filter(([session,,name,pane,title,frame,agent,child,command])=>session==='philby' && !child && (
-    (frame===id && agent===pane) || (!frame && name===id && title===id && command.includes(launcher) && command.includes(quote('serve')))
-  ));
+  const rows=paneList('#{session_name}\t#{window_id}\t#{pane_id}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_pane}').split('\n').map(line=>line.split('\t'));
+  const found=rows.filter(([session,,pane,frame,agent,child])=>session==='philby' && !child && frame===id && agent===pane);
   if(found.length>1) throw Error(`Multiple agent windows for ${id}`);
-  const row=found[0];
-  if(row && !row[5]) identifyOwner(row[1],row[3],id);
-  return row?.[1];
+  return found[0]?.[1];
 }
 export function listFramePanes(id:string) {
   validateFrameId(id);

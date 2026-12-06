@@ -1,17 +1,16 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { root, framesRoot, validateFrameId, locked, lock, paths, lastUsed } from './store.js';
+import { framesRoot, validateFrameId, locked, lock, paths, lastUsed } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
-import { migrateFrames } from './migration.js';
 import { loginProvider } from './login.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
-import { Frame, capture, ctx, migrateFrameSettings } from './frame.js';
+import { Frame, capture, ctx } from './frame.js';
 import { selectFrame, startTui } from './tui.js';
-import { openFrame, openSelector, listViews, openShell, closeBrowsers, stopServer, installCloseBinding } from '../tmux/index.js';
+import { openFrame, openSelector, listViews, openShell, closeBrowsers, stopServer } from '../tmux/index.js';
 import type { listFramePanes } from '../tmux/index.js';
 import { editorDocument } from '../tmux/pane-run.js';
 import { Harness, createRegistry } from '@earendil-works/pi-durable';
@@ -42,15 +41,9 @@ async function main() {
   const command=process.argv[2] || 'open';const destination=process.argv[3] || process.env.id;
   if(command==='config-lint') {console.log('Instance configuration valid.');return;}
   if(command==='login') return loginProvider({provider:process.argv[3] || process.env.PROVIDER,auth:process.env.AUTH});
-  if(command==='migrate') {
-    console.log(JSON.stringify(migrateFrames(process.env.INPUT || join(root,'panes'),framesRoot),null,2));
-    console.log('Reopen migrated frames before further work; existing processes retain their old paths.');
-    return;
-  }
   for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
   if(command==='name') return selectFrame(openFrame,await Promise.all(saved().sort().map(async id=>({id,running:!!await running(id),lastUsed:lastUsed(id)}))));
   if(command==='new') return openSelector();
-  if(command==='reload-controls') return installCloseBinding();
   if(command==='open') return destination?openFrame(validateFrameId(destination)):openSelector();
   if(command==='list') {
     console.log('Frame ID\tState (saved = closed)');
@@ -85,11 +78,10 @@ async function main() {
   const selected=destination || process.env.PHILBY_FRAME;
   if(!selected) throw Error(`Supply id=<frame> for ${command}, or run from a frame`);
   const id=validateFrameId(selected);
-  if(command==='config-migrate') {console.log(JSON.stringify(await migrateFrameSettings(id)));return;}
   if(command==='frame-config-lint') {
     frameEnvironment(paths(id).tools,id,framesRoot);
     const settings=readFrameSettings(paths(id).tools);
-    if(!settings) throw Error('Missing .state/settings.json; open a new frame or run make frame-config-migrate for a saved frame');
+    if(!settings) throw Error('Missing .state/settings.json');
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }

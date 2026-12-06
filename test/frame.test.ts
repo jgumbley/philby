@@ -1,15 +1,15 @@
 import test from 'node:test';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext, type AssistantMessage } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
-import { AgentDoc, defineTask, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-works/pi-durable';
+import { AgentDoc, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-works/pi-durable';
 const directory=mkdtempSync(join(tmpdir(),'philby-test-'));
 process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'frames');
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
@@ -19,7 +19,7 @@ cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','fr
 const defaultScope=readFileSync(new URL('../../shared/frame/SCOPE.md',import.meta.url),'utf8');
 const sharedMakefile=readFileSync(new URL('../../shared/Makefile',import.meta.url),'utf8');
 writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
-const {Frame,Memory,ctx,migrateFrameSettings}=await import('../src/frame.js');
+const {Frame,Memory,ctx}=await import('../src/frame.js');
 const {frameSettingsPath,readFrameSettings,writeFrameSettings}=await import('../src/frame-config.js');
 const {paths,prepare}=await import('../src/store.js');
 const {request}=await import('../src/ipc.js');
@@ -28,18 +28,6 @@ function fixture(responses: Parameters<ReturnType<typeof fauxProvider>['setRespo
   const faux=fauxProvider({provider:'test',models:[{id:'test'}],tokensPerSecond:speed});
   faux.setResponses(responses);const models=createModels();models.setProvider(faux.provider);return {models,faux};
 }
-test('a new frame owns an uncommitted local repository and preserves its ignore file on reopen',()=>{
-  const {tools}=prepare('frame-git');
-  const git=(...args:string[])=>execFileSync('git',args,{cwd:tools,encoding:'utf8'}).trimEnd();
-  assert.equal(git('rev-parse','--show-prefix'),'');
-  assert.equal(git('for-each-ref'),'');
-  assert.equal(git('remote'),'');
-  assert.equal(git('ls-files'),'');
-  assert.equal(git('check-ignore','.state/durable.sqlite','panes/lg/out.log','.env','transcripts/call.txt','SCOPE.md','wiki/pages/index.md','Makefile'),'.state/durable.sqlite\npanes/lg/out.log\n.env\ntranscripts/call.txt');
-  writeFileSync(join(tools,'.gitignore'),'operator-rule\n');
-  prepare('frame-git');
-  assert.equal(readFileSync(join(tools,'.gitignore'),'utf8'),'operator-rule\n');
-});
 async function until(fn:()=>Promise<boolean>|boolean) {for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Timed out');}
 function runCli(command:string,environment:NodeJS.ProcessEnv) {
   return new Promise<{code:number|null;stdout:string;stderr:string}>((resolve,reject)=>{
@@ -127,35 +115,14 @@ test('edited frame settings control reopening without replacing saved history or
     assert.equal(provider.state.callCount,1);
   } finally {await reopened.close();}
 });
-test('closed frame settings migration needs no provider and preserves the saved conversation',async()=>{
+test('reopening a frame with a saved conversation fails if settings.json is missing',async()=>{
   const f=fixture();
-  const p=await Frame.open('settings-offline-migration',f.models,model);
-  const id=p.conversation.id;
-  await p.operation({op:'thinking',level:'high'});
-  await p.operation({op:'memory',field:'notes',content:'offline migration memory'});
-  assert.equal((await (await p.conversation.submit({type:'input',content:'offline migration history'},ctx)).wait(ctx)).status,'done');
-  const history=await p.operation({op:'capture'});
-  await assert.rejects(migrateFrameSettings(p.id),/already running/);
+  const p=await Frame.open('settings-missing',f.models,model);
   await p.close();
-  const tools=paths(p.id).tools;
-  const file=frameSettingsPath(tools);
+  const file=frameSettingsPath(paths(p.id).tools);
   rmSync(file);
-  rmSync(join(tools,'.env.schema'));
-  await assert.rejects(Frame.open(p.id,f.models,()=>{throw Error('migration must use the saved selection');}),/frame-config-migrate/);
+  await assert.rejects(Frame.open(p.id,f.models,()=>{throw Error('must not use default');}),/Missing \.state\/settings\.json/);
   assert.equal(existsSync(file),false);
-  assert.deepEqual(await migrateFrameSettings(p.id),{id:p.id,migrated:true});
-  assert.deepEqual(readFrameSettings(tools),{model,thinkingLevel:'high'});
-  const source=readFileSync(file,'utf8');
-  assert.deepEqual(await migrateFrameSettings(p.id),{id:p.id,migrated:false});
-  assert.equal(readFileSync(file,'utf8'),source);
-  assert.equal(f.faux.state.callCount,1);
-  const reopened=await Frame.open(p.id,f.models,()=>{throw Error('migrated frame must not use default');});
-  try {
-    assert.equal(reopened.conversation.id,id);
-    assert.deepEqual(await reopened.operation({op:'capture'}),history);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'offline migration memory');
-    assert.equal(f.faux.state.callCount,1);
-  } finally {await reopened.close();}
 });
 test('invalid saved frame configuration fails without replacing the store or retaining its lock',async()=>{
   const f=fixture();
@@ -517,38 +484,13 @@ test('frame scope survives compaction and loads independently on reopening',asyn
     assert.equal((await (await p.conversation.submit({type:'input',content:'reopened'},ctx)).wait(ctx)).status,'done');
   }finally{await p.close();await q.close();}
 });
-test('legacy BOOT remains idle and unreadable instructions fail without retaining the lock',async()=>{
+test('unreadable instructions fail without retaining the lock',async()=>{
   const dirs=prepare('instructions-invalid');const file=join(dirs.tools,'SCOPE.md');
   rmSync(file);mkdirSync(file);
   await assert.rejects(Frame.open('instructions-invalid',fixture().models,model),/EISDIR/);
-  rmSync(file,{recursive:true});writeFileSync(file,'');writeFileSync(join(dirs.tools,'BOOT.md'),'retired startup instructions');
+  rmSync(file,{recursive:true});writeFileSync(file,'');
   const f=fixture();const p=await Frame.open('instructions-invalid',f.models,model);
   try {assert.equal(f.faux.state.callCount,0);}finally{await p.close();}
-});
-for(const status of ['queued','placed']) test(`reopen retires a legacy startup task with a ${status} input`,async()=>{
-  const name=`legacy-startup-${status}`;
-  const slow=fixture([fauxAssistantMessage('working '.repeat(100))],10);
-  const frame=await Frame.open(name,slow.models,model);
-  const legacy=defineTask<{prompt:string},{phase:'startup'},null>({
-    name:'philby.startup',version:1,initial:()=>({phase:'startup'}),
-    phases:{startup:async()=>{throw Error('Legacy startup ran');}},
-    abort:async()=>{throw Error('Legacy task handler ran');}
-  });
-  const task=await frame.conversation.commit(tx=>tx.createTask(legacy,{prompt:'old checklist'},{ownership:{kind:'conversation'},background:true}),ctx);
-  if(status==='queued') await frame.operation({op:'input',content:'user work'});
-  const checklist=await frame.conversation.submit({type:'input',whenBusy:'followUp',requestId:`startup:${task}`,entry:{kind:'philby.startup'},content:'old checklist'},ctx);
-  await until(()=>slow.faux.state.callCount===1);
-  assert.equal((await checklist.status(ctx)).status,status);
-  await frame.close();
-  const resumed=fixture();
-  const reopened=await Frame.open(name,resumed.models,model);
-  try {
-    await reopened.conversation.waitForIdle(ctx);
-    assert.equal((await reopened.harness.getTask(task,ctx))?.state.status,'terminal');
-    assert.equal((await (await reopened.harness.submission(checklist.id,ctx))?.status(ctx))?.status,'unanswered');
-    assert.equal(resumed.faux.state.callCount,status==='queued'?1:0);
-    if(status==='queued') assert.match(JSON.stringify(await reopened.operation({op:'capture'})),/user work[\s\S]*done/);
-  }finally{await reopened.close();}
 });
 test('isolated memory, tools, durable conversation and lifetime lock',async()=>{
   writeFrameSettings(prepare('alpha').tools,{model,memory:true});
@@ -564,38 +506,12 @@ test('isolated memory, tools, durable conversation and lifetime lock',async()=>{
     for(const name of ['alpha','beta']) {
       const p=paths(name);assert.equal(p.state,join(p.tools,'.state'));
       for(const file of ['durable.sqlite','lock.sqlite'])assert.ok(existsSync(join(p.state,file)));
-      assert.equal(existsSync(join(p.state,'app.sqlite')),false);
     }
-    assert.equal(existsSync(join(directory,'.philby')),false);
     await alpha.close();
     const result=await (await beta.conversation.submit({type:'input',content:'still here'},ctx)).wait(ctx);assert.equal(result.status,'done');
     const revived=await Frame.open('alpha',fixture().models,model);
     try {assert.equal((await revived.harness.snapshot(Memory,revived.conversation.id,ctx))?.notes,'remember-alpha');assert.ok(JSON.stringify(await revived.operation({op:'capture'})).includes('alpha answer'));}finally{await revived.close();}
   } finally {await alpha.close();await beta.close();}
-});
-test('frames ignore historical mailbox files and reject removed messaging operations',async()=>{
-  const name='no-mailbox',dirs=prepare(name),file=join(dirs.state,'app.sqlite');
-  mkdirSync(dirs.state,{recursive:true});
-  const historical=Buffer.from('historical mailbox bytes');
-  writeFileSync(file,historical);
-  const f=fixture();
-  const p=await Frame.open(name,f.models,model);
-  try {
-    for(const op of ['send','receive','updates']) {
-      await assert.rejects(request(name,{op}),/Unknown operation/);
-    }
-    for(const command of ['send','report','updates','messaging']) {
-      const result=await runCli(command,{id:name});
-      assert.notEqual(result.code,0);
-      assert.match(result.stderr,/Unknown operation/);
-    }
-    await p.operation({op:'input',content:'ordinary input'});
-    await p.conversation.waitForIdle(ctx);
-    await p.operation({op:'new'});
-    assert.equal(f.faux.state.callCount,1);
-    assert.deepEqual(readFileSync(file),historical);
-  } finally {await p.close();}
-  assert.deepEqual(readFileSync(file),historical);
 });
 test('model and thinking selection preserve opt-ins across reopening',async()=>{
   const name='selection-settings',alternate={provider:'test',modelId:'selection-alternate'};
@@ -1130,26 +1046,3 @@ test('plan-set preserves plan on empty exit via operation',async()=>{
   }finally{await p.close();}
 });
 test.after(()=>rmSync(directory,{recursive:true,force:true}));
-
-
-test('a migrated frame reopens its saved conversation and memory',async()=>{
-  const {migrateFrames}=await import('../src/migration.js');
-  const config=fixture();
-  const original=await Frame.open('migration-resume',config.models,model);
-  const id=original.conversation.id;
-  await original.operation({op:'memory',field:'notes',content:'Retain migration memory'});
-  assert.equal((await (await original.conversation.submit({type:'input',content:'Retain migration history'},ctx)).wait(ctx)).status,'done');
-  const history=(await original.conversation.context(ctx)).messages;
-  await original.close();
-  const tools=paths('migration-resume').tools;
-  writeFileSync(join(tools,'.pane-type'),'plain\n');
-  renameSync(join(directory,'frames'),join(directory,'panes'));
-  migrateFrames(join(directory,'panes'),join(directory,'frames'));
-  const reopened=await Frame.open('migration-resume',config.models,()=>{throw Error('must retain saved model');});
-  try {
-    assert.equal(reopened.conversation.id,id);
-    assert.deepEqual((await reopened.conversation.context(ctx)).messages.slice(0,history.length),history);
-    assert.equal((await reopened.harness.snapshot(Memory,id,ctx))?.notes,'Retain migration memory');
-    assert.equal(readFileSync(join(tools,'.frame-type'),'utf8'),'plain\n');
-  } finally {await reopened.close();}
-});
