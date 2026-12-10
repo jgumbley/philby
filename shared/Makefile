@@ -43,7 +43,7 @@ search:
 history: override MAKEOVERRIDES :=
 history:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build >&2
-	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/history.js"
+	@"$(ROOT)/target/release/panes" history
 
 override FILE := $(value FILE)
 export FILE

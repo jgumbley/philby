@@ -81,10 +81,10 @@ pub fn pane_list(server: &str, root: &Path, format: &str) -> Result<String, Stri
     let output = tmux(server, root, &["list-panes", "-a", "-F", format], true)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if !stderr.starts_with("no server running on ")
-            && !(stderr.starts_with("error connecting to ")
-                && stderr.contains("(No such file or directory)"))
-        {
+        let missing_server = stderr.starts_with("no server running on ")
+            || (stderr.starts_with("error connecting to ")
+                && stderr.contains("(No such file or directory)"));
+        if !missing_server {
             return Err(stderr.into_owned());
         }
     }
@@ -212,14 +212,24 @@ pub fn remove_pane(server: &str, root: &Path, pane: &str) -> Result<(), String> 
     Ok(())
 }
 
+pub struct ProcessPane<'a> {
+    pub pane: &'a str,
+    pub source: &'a str,
+    pub target: &'a str,
+    pub log: &'a str,
+}
+
 pub fn close_process_pane(
     server: &str,
     root: &Path,
-    pane: &str,
-    source: &str,
-    target: &str,
-    log: &str,
+    proc_pane: &ProcessPane<'_>,
 ) -> Result<(), String> {
+    let ProcessPane {
+        pane,
+        source,
+        target,
+        log,
+    } = *proc_pane;
     if source == "shared" && target == "transcribe-record" {
         let state = || -> Result<Option<String>, String> {
             let prefix = format!("{pane} ");

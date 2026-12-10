@@ -211,24 +211,104 @@ pub fn pick_frame() -> Result<(), String> {
     Ok(())
 }
 
+struct PickerState {
+    by_last_used: bool,
+    step_id: bool,
+    selected: usize,
+    input: String,
+    info: String,
+}
+
+fn handle_input_key(
+    state: &mut PickerState,
+    has_frames: bool,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+) -> Option<Option<String>> {
+    match code {
+        KeyCode::Esc if !has_frames => Some(None),
+        KeyCode::Esc => {
+            state.step_id = false;
+            state.info.clear();
+            None
+        }
+        KeyCode::Backspace => {
+            state.input.pop();
+            state.info.clear();
+            None
+        }
+        KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+            state.input.clear();
+            state.info.clear();
+            None
+        }
+        KeyCode::Enter => match validate_frame_id(&state.input) {
+            Ok(()) => Some(Some(state.input.clone())),
+            Err(err) => {
+                state.info = err;
+                None
+            }
+        },
+        KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
+            state.input.push(c);
+            state.info.clear();
+            None
+        }
+        _ => None,
+    }
+}
+
+fn handle_list_key(
+    state: &mut PickerState,
+    ordered: &[FrameEntry],
+    code: KeyCode,
+) -> Option<Option<String>> {
+    let total = ordered.len() + 1;
+    match code {
+        KeyCode::Esc => Some(None),
+        KeyCode::Up => {
+            state.selected = state.selected.saturating_sub(1);
+            None
+        }
+        KeyCode::Down => {
+            state.selected = (state.selected + 1).min(total - 1);
+            None
+        }
+        KeyCode::Tab => {
+            state.by_last_used = !state.by_last_used;
+            state.selected = 0;
+            None
+        }
+        KeyCode::Enter if state.selected == 0 => {
+            state.input.clear();
+            state.info.clear();
+            state.step_id = true;
+            None
+        }
+        KeyCode::Enter => Some(Some(ordered[state.selected - 1].id.clone())),
+        _ => None,
+    }
+}
+
 fn run_picker(frames: &[FrameEntry]) -> Result<Option<String>, String> {
     if !io::stdin().is_terminal() {
         return Err("Frame selection requires a terminal".into());
     }
     let _guard = RawGuard::enter()?;
-
-    let mut by_last_used = true;
-    let mut step_id = frames.is_empty();
-    let mut selected: usize = 0;
-    let mut input = String::new();
-    let mut info = String::new();
+    let mut state = PickerState {
+        by_last_used: true,
+        step_id: frames.is_empty(),
+        selected: 0,
+        input: String::new(),
+        info: String::new(),
+    };
 
     loop {
-        let ordered = sorted_frames(frames, by_last_used);
-        if step_id {
-            render_input(&input, &info)?;
+        let ordered = sorted_frames(frames, state.by_last_used);
+        if state.step_id {
+            render_input(&state.input, &state.info)?;
         } else {
-            render_frames(&ordered, selected, by_last_used, &info)?;
+            render_frames(&ordered, state.selected, state.by_last_used, &state.info)?;
         }
         let Event::Key(KeyEvent {
             code,
@@ -245,54 +325,13 @@ fn run_picker(frames: &[FrameEntry]) -> Result<Option<String>, String> {
         if matches!(code, KeyCode::Char('c' | 'd')) && modifiers.contains(KeyModifiers::CONTROL) {
             return Ok(None);
         }
-        if step_id {
-            match code {
-                KeyCode::Esc => {
-                    if frames.is_empty() {
-                        return Ok(None);
-                    }
-                    step_id = false;
-                    info.clear();
-                }
-                KeyCode::Backspace => {
-                    input.pop();
-                    info.clear();
-                }
-                KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
-                    input.clear();
-                    info.clear();
-                }
-                KeyCode::Enter => match validate_frame_id(&input) {
-                    Ok(()) => return Ok(Some(input)),
-                    Err(err) => info = err,
-                },
-                KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
-                    input.push(c);
-                    info.clear();
-                }
-                _ => {}
-            }
+        let done = if state.step_id {
+            handle_input_key(&mut state, !frames.is_empty(), code, modifiers)
         } else {
-            let total = ordered.len() + 1;
-            match code {
-                KeyCode::Esc => return Ok(None),
-                KeyCode::Up => selected = selected.saturating_sub(1),
-                KeyCode::Down => selected = (selected + 1).min(total - 1),
-                KeyCode::Tab => {
-                    by_last_used = !by_last_used;
-                    selected = 0;
-                }
-                KeyCode::Enter => {
-                    if selected == 0 {
-                        input.clear();
-                        info.clear();
-                        step_id = true;
-                    } else {
-                        return Ok(Some(ordered[selected - 1].id.clone()));
-                    }
-                }
-                _ => {}
-            }
+            handle_list_key(&mut state, &ordered, code)
+        };
+        if let Some(result) = done {
+            return Ok(result);
         }
     }
 }

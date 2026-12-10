@@ -8,7 +8,7 @@ CARGO ?= cargo
 TARGET_DIR := $(or $(CARGO_TARGET_DIR),$(ROOT)/target)
 BIN := $(TARGET_DIR)/release/graphwiki
 RUST_SOURCES := $(wildcard $(MODULE)/src/*.rs $(MODULE)/src/*/*.rs) $(MODULE)/Cargo.toml $(ROOT)/Cargo.toml $(ROOT)/Cargo.lock
-DIGEST_FILES := AGENTS.md README.md DECISIONS.md Makefile Cargo.toml .clippy.toml rustfmt.toml common.mk clipboard.mk tests/fixtures/consumer.mk
+DIGEST_FILES := AGENTS.md DECISIONS.md Makefile Cargo.toml .clippy.toml rustfmt.toml common.mk clipboard.mk tests/fixtures/consumer.mk
 DIGEST_DIRS := src tests
 include $(dir $(lastword $(MAKEFILE_LIST)))common.mk
 

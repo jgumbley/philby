@@ -10,7 +10,6 @@ fn fixture(root: &Path) {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
     for relative in [
         "AGENTS.md",
-        "README.md",
         "DECISIONS.md",
         "Makefile",
         "common.mk",

@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     confirm::confirm,
-    tmux::{self, frame_socket, short_hash},
+    tmux::{self, frame_socket, short_hash, ProcessPane},
 };
 
 fn request_close(socket_path: &Path, pane: &str) -> Result<bool, String> {
@@ -36,16 +36,64 @@ fn request_close(socket_path: &Path, pane: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+struct CloseCtx {
+    root: PathBuf,
+    frames_root: PathBuf,
+    server: String,
+}
+
+fn close_confirmed_frame(ctx: &CloseCtx, pane: &str, id: &str, dead: &str) -> Result<(), String> {
+    if dead == "0" && request_close(&frame_socket(&ctx.frames_root, id), pane)? {
+        return tmux::remove_pane(&ctx.server, &ctx.root, pane);
+    }
+    for child in tmux::list_frame_panes(&ctx.server, &ctx.root, id)? {
+        let proc_pane = ProcessPane {
+            pane: &child.pane,
+            source: &child.source,
+            target: &child.target,
+            log: child.log.as_deref().unwrap_or(""),
+        };
+        tmux::close_process_pane(&ctx.server, &ctx.root, &proc_pane)?;
+    }
+    tmux::remove_pane(&ctx.server, &ctx.root, pane)
+}
+
+fn pane_title(ctx: &CloseCtx, pane: &str, id: &str, is_frame: bool) -> Result<String, String> {
+    if is_frame {
+        return Ok(format!("Kill frame {id} and its panes?"));
+    }
+    let out = tmux::tmux(
+        &ctx.server,
+        &ctx.root,
+        &["display-message", "-p", "-t", pane, "#{window_name}"],
+        false,
+    )?;
+    let label = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+    Ok(format!("Kill pane {label}?"))
+}
+
+impl CloseCtx {
+    fn from_env() -> Result<Self, String> {
+        let root = PathBuf::from(env::var("PHILBY_ROOT").map_err(|_| "PHILBY_ROOT is required")?);
+        let frames_root = env::var("PHILBY_FRAMES_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| root.join("frames"));
+        let server = env::var("PHILBY_TMUX_SOCKET").unwrap_or_else(|_| {
+            format!("philby-{}", short_hash(&frames_root.to_string_lossy(), 12))
+        });
+        Ok(Self {
+            root,
+            frames_root,
+            server,
+        })
+    }
+}
+
 pub fn close_view(pane: &str) -> Result<(), String> {
-    let root = PathBuf::from(env::var("PHILBY_ROOT").map_err(|_| "PHILBY_ROOT is required")?);
-    let frames_root = env::var("PHILBY_FRAMES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join("frames"));
-    let server = env::var("PHILBY_TMUX_SOCKET")
-        .unwrap_or_else(|_| format!("philby-{}", short_hash(&frames_root.to_string_lossy(), 12)));
+    let ctx = CloseCtx::from_env()?;
 
     let format = "#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}";
-    let stdout = tmux::pane_list(&server, &root, format)?;
+    let stdout = tmux::pane_list(&ctx.server, &ctx.root, format)?;
     let Some(row) = stdout.lines().find_map(|line| {
         let cols: Vec<&str> = line.split('\t').collect();
         (cols.len() >= 8 && cols[0] == "philby" && cols[1] == pane).then_some(cols)
@@ -59,7 +107,7 @@ pub fn close_view(pane: &str) -> Result<(), String> {
             if dead != "1" && !pid.is_empty() {
                 let _ = Command::new("kill").args(["-9", pid]).status();
             }
-            tmux::remove_pane(&server, &root, pane)?;
+            tmux::remove_pane(&ctx.server, &ctx.root, pane)?;
         }
         return Ok(());
     }
@@ -68,54 +116,23 @@ pub fn close_view(pane: &str) -> Result<(), String> {
     }
 
     let is_frame = pane == agent;
-    let label = if is_frame {
-        id.to_string()
-    } else {
-        let out = tmux::tmux(
-            &server,
-            &root,
-            &["display-message", "-p", "-t", pane, "#{window_name}"],
-            false,
-        )?;
-        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
-    };
-    let title = if is_frame {
-        format!("Kill frame {label} and its panes?")
-    } else {
-        format!("Kill pane {label}?")
-    };
-    if !confirm(&title)? {
+    if !confirm(&pane_title(&ctx, pane, id, is_frame)?)? {
         return Ok(());
     }
-
     if is_frame {
-        if dead == "0" && request_close(&frame_socket(&frames_root, id), pane)? {
-            tmux::remove_pane(&server, &root, pane)?;
-            return Ok(());
-        }
-        for child in tmux::list_frame_panes(&server, &root, id)? {
-            tmux::close_process_pane(
-                &server,
-                &root,
-                &child.pane,
-                &child.source,
-                &child.target,
-                child.log.as_deref().unwrap_or(""),
-            )?;
-        }
-        tmux::remove_pane(&server, &root, pane)?;
-    } else if let Some(child) = tmux::list_frame_panes(&server, &root, id)?
+        return close_confirmed_frame(&ctx, pane, id, dead);
+    }
+    if let Some(child) = tmux::list_frame_panes(&ctx.server, &ctx.root, id)?
         .into_iter()
         .find(|p| p.pane == pane)
     {
-        tmux::close_process_pane(
-            &server,
-            &root,
-            &child.pane,
-            &child.source,
-            &child.target,
-            child.log.as_deref().unwrap_or(""),
-        )?;
+        let proc_pane = ProcessPane {
+            pane: &child.pane,
+            source: &child.source,
+            target: &child.target,
+            log: child.log.as_deref().unwrap_or(""),
+        };
+        tmux::close_process_pane(&ctx.server, &ctx.root, &proc_pane)?;
     }
     Ok(())
 }

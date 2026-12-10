@@ -1,5 +1,6 @@
 mod close;
 mod confirm;
+mod history;
 mod kitty;
 mod pane_run;
 mod select;
@@ -12,9 +13,51 @@ use std::{
     process::ExitCode,
 };
 
+fn run_tmux(refs: &[&str]) -> Result<bool, String> {
+    match refs {
+        ["owner-window", server, root, id] => {
+            let json = serde_json::to_string(&tmux::owner_window(server, Path::new(root), id)?)
+                .map_err(|e| e.to_string())?;
+            print!("{json}");
+        }
+        ["list-frame-panes", server, root, id] => {
+            let json = serde_json::to_string(&tmux::list_frame_panes(server, Path::new(root), id)?)
+                .map_err(|e| e.to_string())?;
+            print!("{json}");
+        }
+        ["browser-views", server, root] => {
+            let json = serde_json::to_string(&tmux::browser_views(server, Path::new(root))?)
+                .map_err(|e| e.to_string())?;
+            print!("{json}");
+        }
+        ["open-shell", server, root] => tmux::open_shell(server, Path::new(root))?,
+        ["show-editor-pane", server, root, pane, label] => {
+            tmux::show_editor_pane(server, Path::new(root), pane, label)?;
+        }
+        ["remove-pane", server, root, pane] => tmux::remove_pane(server, Path::new(root), pane)?,
+        ["close-process-pane", server, root, pane, source, target, log] => {
+            let proc_pane = tmux::ProcessPane {
+                pane,
+                source,
+                target,
+                log,
+            };
+            tmux::close_process_pane(server, Path::new(root), &proc_pane)?;
+        }
+        ["stop-server", server, root, launch_dir] => {
+            tmux::stop_server(server, Path::new(root), Path::new(launch_dir))?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    if run_tmux(&refs)? {
+        return Ok(());
+    }
     match refs.as_slice() {
         ["encode-kitty", depth] => {
             let depth = depth
@@ -36,47 +79,15 @@ fn run() -> Result<(), String> {
                 serde_json::to_string(&pane_run::resume_editor(pane)).map_err(|e| e.to_string())?;
             print!("{json}");
         }
-        ["owner-window", server, root, id] => {
-            let json = serde_json::to_string(&tmux::owner_window(server, Path::new(root), id)?)
-                .map_err(|e| e.to_string())?;
-            print!("{json}");
-        }
-        ["list-frame-panes", server, root, id] => {
-            let json = serde_json::to_string(&tmux::list_frame_panes(server, Path::new(root), id)?)
-                .map_err(|e| e.to_string())?;
-            print!("{json}");
-        }
-        ["browser-views", server, root] => {
-            let json = serde_json::to_string(&tmux::browser_views(server, Path::new(root))?)
-                .map_err(|e| e.to_string())?;
-            print!("{json}");
-        }
-        ["open-shell", server, root] => {
-            tmux::open_shell(server, Path::new(root))?;
-        }
-        ["show-editor-pane", server, root, pane, label] => {
-            tmux::show_editor_pane(server, Path::new(root), pane, label)?;
-        }
-        ["remove-pane", server, root, pane] => {
-            tmux::remove_pane(server, Path::new(root), pane)?;
-        }
-        ["close-process-pane", server, root, pane, source, target, log] => {
-            tmux::close_process_pane(server, Path::new(root), pane, source, target, log)?;
-        }
-        ["close-view", pane] => {
-            close::close_view(pane)?;
-        }
+        ["history"] => history::run_history(None)?,
+        ["history", database] => history::run_history(Some(Path::new(database)))?,
+        ["close-view", pane] => close::close_view(pane)?,
         ["confirm", title] => {
             if !confirm::confirm(title)? {
                 return Err(String::new());
             }
         }
-        ["pick-frame"] => {
-            select::pick_frame()?;
-        }
-        ["stop-server", server, root, launch_dir] => {
-            tmux::stop_server(server, Path::new(root), Path::new(launch_dir))?;
-        }
+        ["pick-frame"] => select::pick_frame()?,
         _ => return Err("Usage: panes <subcommand> [args...]".into()),
     }
     Ok(())

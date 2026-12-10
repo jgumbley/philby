@@ -27,8 +27,11 @@ RUST_SOURCES := $(wildcard Cargo.toml Cargo.lock shared/graphwiki/Cargo.toml sha
 
 rust-lint:
 	@cargo fmt --all -- --check
-	@cargo clippy --workspace --locked --all-targets -- -D warnings
-	@$(MAKE) --no-print-directory -C shared/graphwiki clippy
+	@cargo clippy --workspace --locked --all-targets -- -D warnings -D clippy::cognitive-complexity \
+	  -D clippy::too-many-arguments -D clippy::too-many-lines \
+	  -D clippy::nonminimal-bool -D clippy::needless_continue \
+	  -D clippy::large-enum-variant -D clippy::result_large_err \
+	  -D clippy::type-complexity -D clippy::excessive-nesting
 
 rust-test: rust-lint
 	@cargo test --workspace --locked
