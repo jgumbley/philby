@@ -24,6 +24,7 @@ dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.js
 	@touch dist/.built
 
 build: dist/.built
+	@$(MAKE) --no-print-directory -C shared/graphwiki compile
 config-lint: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js config-lint
 .PHONY: provider-models login frame-config-lint
