@@ -257,10 +257,11 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
       assert.equal(editor.name,file);
       assert.equal((await tmux('display-message','-p','-t',editor.pane,'#{window_name}')).trimEnd(),file);
     }
-    const inventory=JSON.parse(await cli('pane-list','author')) as {name:string;file:string}[];
+    const panesBin=join(root,'target','release','panes');
+    const inventory=JSON.parse(await run(panesBin,['pane-list','author'],undefined,env)) as {name:string;file:string}[];
     assert.deepEqual(inventory.map(item=>item.name),[file,file]);
     assert.deepEqual(inventory.map(item=>item.file).sort(),[source,join(env.PHILBY_FRAMES_DIR,'author','final',file)].map(path=>realpathSync(path)).sort());
-    await assert.rejects(cli('pane-stop','author',{PANE:file}),/Multiple panes/);
+    await assert.rejects(run(panesBin,['pane-stop','author'],undefined,{...env,PANE:file}),/Multiple panes/);
     await until(async()=>(await screen(other.pane)).includes('author final original') && (await screen(neighbor.pane)).includes('reviewer draft original'));
     assert.equal(await active(),neighbor.pane);
     assert.ok((await screen(first.pane)).includes('author draft original unsaved'));
@@ -605,8 +606,10 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
   const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
   const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
+  const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv));
   const file=join(frameEnv.PHILBY_FRAMES_DIR,'scribe','transcript.txt');
   mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(dist);
+  symlinkSync(join(root,'target'),join(fixtureRoot,'target'));
   for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe')) {
     if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
     else symlinkSync(join(root,'shared',entry),join(shared,entry));
@@ -625,7 +628,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
     assert.deepEqual([first.started,(await start()).started],[true,false]);
     await command('-C',shared,'pane-stop','PANE=transcribe','id=scribe');
     assert.equal(readFileSync(file,'utf8'),'ready\nfinal\n');
-    assert.deepEqual(JSON.parse(await agent('pane-list')),[]);
+    assert.deepEqual(await paneList(),[]);
     const second=await start();
     assert.notEqual(second.pane,first.pane);
     await until(async()=>readFileSync(file,'utf8').endsWith('ready\n'));
@@ -644,10 +647,12 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
   const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
   const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
   const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
+  const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv)) as {name:string;pane:string;target:string;source:string;log:string|null}[];
   const frameDir=join(frameEnv.PHILBY_FRAMES_DIR,'scribe');
   const file=join(frameDir,'transcript.txt');
   const screen=()=>screenOf('philby:scribe');
   mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(join(shared,'panes'),{recursive:true});mkdirSync(dist);
+  symlinkSync(join(root,'target'),join(fixtureRoot,'target'));
   for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe' && name!=='panes')) {
     if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
     else symlinkSync(join(root,'shared',entry),join(shared,entry));
@@ -681,9 +686,9 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
     }
     await tmux('send-keys','-t','philby:scribe','C-u','/toString','Enter');
     await until(async()=>(await screen()).includes('Unknown command: /toString'));
-    assert.deepEqual(JSON.parse(await agent('pane-list')),[]);
+    assert.deepEqual(await paneList(),[]);
 
-    const panes=async()=>JSON.parse(await agent('pane-list')) as {name:string;pane:string;target:string;source:string;log:string|null}[];
+    const panes=paneList;
     const paneBy=(name:string)=>panes().then(list=>list.find(item=>item.name===name)!);
 
     await tmux('send-keys','-t','philby:scribe','C-u','/transcribe','Enter');
@@ -724,7 +729,7 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
 
     await tmux('send-keys','-t','philby:scribe','summarise the meeting','Enter');
     await until(async()=>(await screen()).includes('Received: summarise the meeting'));
-    const history=await run(process.execPath,['dist/src/history.js'],undefined,{...frameEnv,id:'scribe'});
+    const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
     assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/transcribe\. Pane transcribe/);
     assert.match(history,/User ran \/lg\. Pane lg/);
     assert.match(history,/User ran \/wiki\. Pane wiki/);

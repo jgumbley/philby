@@ -30,7 +30,7 @@ pane-start: override PANE_LOG := $(value PANE_LOG)
 pane-start pane-list pane-stop: override MAKEOVERRIDES :=
 pane-start pane-list pane-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
-	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/cli.js" $@
+	@"$(ROOT)/target/release/panes" $@
 
 ifneq ($(filter search history,$(MAKECMDGOALS)),)
 MAKEFLAGS += --no-print-directory
@@ -52,7 +52,17 @@ edit: override MAKEOVERRIDES :=
 edit:
 	@test -n "$$FILE" || { echo 'Supply FILE=<path> to open an edit pane' >&2; exit 1; }
 	@unset FILE; $(MAKE) --no-print-directory -s -C "$(ROOT)" build
-	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/edit.js"
+	@"$(ROOT)/target/release/panes" edit
+
+.PHONY: subagent-start subagent-send subagent-stop
+export MODEL KEY
+subagent-start subagent-send subagent-stop: override PANE := $(value PANE)
+subagent-start: override MODEL := $(value MODEL)
+subagent-send: override KEY := $(value KEY)
+subagent-start subagent-send subagent-stop: override MAKEOVERRIDES :=
+subagent-start subagent-send subagent-stop:
+	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
+	@"$(ROOT)/target/release/panes" $@
 
 .PHONY: lg btop wiki-pane wiki-publish
 lg btop:

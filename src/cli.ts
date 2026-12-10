@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { framesRoot, validateFrameId, locked, paths } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
@@ -11,8 +11,6 @@ import { Frame } from './frame.js';
 import { startTui } from './tui.js';
 import { openFrame, openSelector, openShell, closeBrowsers, stopServer } from '../tmux/index.js';
 import { confirm } from '../tmux/confirm-close.js';
-import type { listFramePanes } from '../tmux/index.js';
-import { editorDocument } from '../tmux/pane-run.js';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function saved() {
   if(!existsSync(framesRoot)) return [];
@@ -58,7 +56,7 @@ async function main() {
     console.log(await recordSearch(directory,query,results));
     return;
   }
-  if(!['frame-config-lint','serve','pane-start','pane-list','pane-stop'].includes(command)) throw Error(`Unknown command: ${command}`);
+  if(!['frame-config-lint','serve'].includes(command)) throw Error(`Unknown command: ${command}`);
   const selected=destination || process.env.PHILBY_FRAME;
   if(!selected) throw Error(`Supply id=<frame> for ${command}, or run from a frame`);
   const id=validateFrameId(selected);
@@ -69,31 +67,9 @@ async function main() {
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }
-  if(command==='serve') {
-    const frame=await Frame.open(id);
-    const close=()=>{void frame.close().catch(e=>{console.error(String(e));process.exitCode=1;});};
-    for(const signal of ['SIGTERM','SIGINT','SIGHUP'] as const) process.on(signal,close);
-    if(process.stdin.isTTY) await startTui(frame,()=>cleanup(frame));
-    return;
-  }
-  const op:Record<string,unknown>={op:command};
-  if(command==='pane-start') {
-    const logging=process.env.PANE_LOG;
-    if(logging && logging!=='0' && logging!=='1') throw Error('Supply PANE_LOG=0 or PANE_LOG=1');
-    Object.assign(op,{name:process.env.PANE,target:process.env.TARGET,source:process.env.PANE_SOURCE || 'frame',logging:logging ? logging==='1' : undefined});
-  }
-  if(command==='pane-list' || command==='pane-stop') {
-    const panes:ReturnType<typeof listFramePanes>=await request(id,{op:'pane-list'});
-    const display=panes.map(pane=>{
-      const file=editorDocument(pane.source,pane.target);
-      return file?{...pane,name:basename(file),target:'edit',file}:pane;
-    });
-    if(command==='pane-list') {console.log(JSON.stringify(display,null,2));return;}
-    const selector=process.env.PANE;
-    const matches=panes.filter((pane,index)=>display[index].name===selector || pane.pane===selector);
-    if(matches.length>1) throw Error('Multiple panes have that name. Supply PANE=<pane ID> from pane-list.');
-    op.name=matches[0]?.name ?? selector;
-  }
-  console.log(JSON.stringify(await request(id,op as {op:string}),null,2));
+  const frame=await Frame.open(id);
+  const close=()=>{void frame.close().catch(e=>{console.error(String(e));process.exitCode=1;});};
+  for(const signal of ['SIGTERM','SIGINT','SIGHUP'] as const) process.on(signal,close);
+  if(process.stdin.isTTY) await startTui(frame,()=>cleanup(frame));
 }
 main().catch(e=>{console.error(String(e));process.exitCode=1;});

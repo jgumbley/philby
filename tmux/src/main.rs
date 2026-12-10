@@ -1,9 +1,11 @@
 mod close;
 mod confirm;
 mod history;
+mod ipc_cli;
 mod kitty;
 mod pane_run;
 mod select;
+mod subagent;
 mod tmux;
 
 use std::{
@@ -52,10 +54,39 @@ fn run_tmux(refs: &[&str]) -> Result<bool, String> {
     Ok(true)
 }
 
+fn run_ipc(refs: &[&str]) -> Result<bool, String> {
+    match refs {
+        ["pane-start"] => ipc_cli::run_pane_start(None)?,
+        ["pane-start", id] => ipc_cli::run_pane_start(Some(id))?,
+        ["pane-list"] => ipc_cli::run_pane_list(None)?,
+        ["pane-list", id] => ipc_cli::run_pane_list(Some(id))?,
+        ["pane-stop"] => ipc_cli::run_pane_stop(None)?,
+        ["pane-stop", id] => ipc_cli::run_pane_stop(Some(id))?,
+        ["edit"] => ipc_cli::run_edit(false)?,
+        ["edit", "nvim"] => ipc_cli::run_edit(true)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn run_subagent(refs: &[&str]) -> Result<bool, String> {
+    match refs {
+        ["subagent-start"] => subagent::run_subagent_start(None)?,
+        ["subagent-start", id] => subagent::run_subagent_start(Some(id))?,
+        ["subagent-send"] => subagent::run_subagent_send(None)?,
+        ["subagent-send", id] => subagent::run_subagent_send(Some(id))?,
+        ["subagent-stop"] => ipc_cli::run_pane_stop(None)?,
+        ["subagent-stop", id] => ipc_cli::run_pane_stop(Some(id))?,
+        ["subagent-run", name] => subagent::run_subagent_exec(name)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    if run_tmux(&refs)? {
+    if run_tmux(&refs)? || run_ipc(&refs)? || run_subagent(&refs)? {
         return Ok(());
     }
     match refs.as_slice() {

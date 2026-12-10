@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ cpSync(new URL('../../shared/frame', import.meta.url), join(directory, 'shared',
 writeFileSync(join(directory, 'shared', 'Makefile'), readFileSync(new URL('../../shared/Makefile', import.meta.url), 'utf8'));
 
 const { Frame, ctx } = await import('../src/frame.js');
-const { renderHistory } = await import('../src/history.js');
+const renderHistory = (database: string) => execFileSync(join(repoRoot, 'target', 'release', 'panes'), ['history', database], { encoding: 'utf8' });
 const { paths } = await import('../src/store.js');
 const model = { provider: 'test', modelId: 'test' };
 

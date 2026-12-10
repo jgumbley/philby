@@ -265,6 +265,17 @@ pub fn close_process_pane(
     remove_pane(server, root, pane)
 }
 
+pub fn send_text(server: &str, root: &Path, pane: &str, text: &str) -> Result<(), String> {
+    tmux(server, root, &["send-keys", "-t", pane, "-l", text], false)?;
+    tmux(server, root, &["send-keys", "-t", pane, "Enter"], false)?;
+    Ok(())
+}
+
+pub fn send_key(server: &str, root: &Path, pane: &str, key: &str) -> Result<(), String> {
+    tmux(server, root, &["send-keys", "-t", pane, key], false)?;
+    Ok(())
+}
+
 pub fn stop_server(server: &str, root: &Path, launch_dir: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(launch_dir);
     let _ = tmux(server, root, &["kill-session", "-t", "philby"], true)?;

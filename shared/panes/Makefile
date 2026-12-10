@@ -22,4 +22,7 @@ btop-view:
 export EDIT_PATH
 edit-file-%: EDIT_PATH = $*
 edit-file-%: edit-force
-	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/edit.js" nvim
+	@"$(ROOT)/target/release/panes" edit nvim
+
+subagent-%: edit-force
+	@exec "$(ROOT)/target/release/panes" subagent-run "$*"

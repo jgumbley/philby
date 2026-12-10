@@ -1,3 +1,23 @@
+pub fn encode_base64url(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        }
+    }
+    out
+}
+
 pub fn decode_base64url(input: &str) -> Result<String, String> {
     let mut bytes = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf: u32 = 0;
@@ -50,6 +70,13 @@ pub fn resume_editor(pane: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrips_base64url() {
+        let encoded = encode_base64url(b"hello.md");
+        assert_eq!(encoded, "aGVsbG8ubWQ");
+        assert_eq!(decode_base64url(&encoded).as_deref(), Ok("hello.md"));
+    }
 
     #[test]
     fn decodes_editor_document_target() {
