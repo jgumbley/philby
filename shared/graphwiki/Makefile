@@ -4,7 +4,7 @@ SHELL := /bin/bash
 
 MODULE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CARGO ?= cargo
-DIGEST_FILES := AGENTS.md README.md DECISIONS.md Makefile Cargo.toml Cargo.lock .clippy.toml rustfmt.toml common.mk clipboard.mk wiki.mjs tests/fixtures/consumer.mk
+DIGEST_FILES := AGENTS.md README.md DECISIONS.md Makefile Cargo.toml Cargo.lock .clippy.toml rustfmt.toml common.mk clipboard.mk tests/fixtures/consumer.mk
 DIGEST_DIRS := src tests
 include $(dir $(lastword $(MAKEFILE_LIST)))common.mk
 
@@ -24,12 +24,9 @@ help:
 	@echo 'wiki-browse GRAPH_ROOT=path — terminal browser with clickable links'
 	@echo 'lint — formatting and Clippy; test — lint and tests; ci — test and build'
 
-wiki-context wiki-publish wiki-index wiki-lint wiki-journal:
-	@node "$(MODULE)/wiki.mjs" $(@:wiki-%=%)
-
 .PHONY: wiki-browse wiki-pane-view update-lock
-wiki-browse:
-	@node "$(MODULE)/wiki.mjs" browse
+wiki-context wiki-publish wiki-index wiki-lint wiki-journal wiki-browse:
+	@$(CARGO) run --locked --quiet --manifest-path "$(MODULE)/Cargo.toml" -- $(@:wiki-%=%)
 
 wiki-pane-view:
 	@[[ -n "$${PHILBY_FRAME:-}" && "$$PWD" -ef "$${PHILBY_FRAMES_DIR:?}/$$PHILBY_FRAME" ]] || { echo 'The wiki pane must run in its owning frame' >&2; exit 1; }

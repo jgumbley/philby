@@ -21,8 +21,8 @@ export async function recordSearch(frameDirectory:string,query:string,results:Se
   mkdirSync(graph,{recursive:true,mode:0o700});
   if(!lstatSync(graph).isDirectory()) throw Error('wiki must be a directory in the calling frame');
   const output=await new Promise<string>((resolve,reject)=>{
-    const child=spawn(process.execPath,[fileURLToPath(new URL('../../shared/graphwiki/wiki.mjs',import.meta.url)),'journal'],{
-      env:{...process.env,GRAPH_ROOT:graph,PROMPT:undefined,PROMPT_FILE:undefined},stdio:['pipe','pipe','pipe']
+    const child=spawn('make',['--no-print-directory','-s','-f',fileURLToPath(new URL('../../shared/graphwiki/Makefile',import.meta.url)),'wiki-journal'],{
+      env:{...process.env,MAKEFLAGS:'',MAKEOVERRIDES:'',MFLAGS:'',GRAPH_ROOT:graph,PROMPT:undefined,PROMPT_FILE:undefined},stdio:['pipe','pipe','pipe']
     });
     let stdout='',stderr='';
     child.stdout.setEncoding('utf8').on('data',text=>{stdout+=text;});

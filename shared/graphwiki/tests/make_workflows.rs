@@ -14,7 +14,6 @@ fn fixture(root: &Path) {
         "DECISIONS.md",
         "Makefile",
         "common.mk",
-        "wiki.mjs",
         "clipboard.mk",
         "Cargo.toml",
         "Cargo.lock",

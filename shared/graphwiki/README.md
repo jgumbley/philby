@@ -118,9 +118,9 @@ directory. Shared `wiki-engine-lint` and
 `wiki-test` delegate to this module's `lint` and `ci` targets. The module's
 `lint` target runs Clippy; `wiki-lint` checks a graph.
 
-The local `wiki.mjs` adapter dispatches to this directory's `make invoke`, supplying
-`OPERATION`, `GRAPH_ROOT`, and `ARGUMENT` in the environment. `invoke` uses
-`cargo run --locked --quiet`, so Cargo chooses the binary location and honours
+The `wiki-*` targets invoke `cargo run --locked --quiet --manifest-path` directly,
+and `graphwiki` reads `GRAPH_ROOT`, `PROMPT_FILE`/`PROMPT`/`CHANGE`, or stdin from
+the caller's environment. Cargo chooses the binary location and honours
 `CARGO_TARGET_DIR`. It builds incrementally without running tests or formatters.
 There is no separate engine installation, sibling dependency, submodule, or
 engine path override. `tests/fixtures/consumer.mk` exercises the Make interface
