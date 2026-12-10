@@ -54,7 +54,7 @@ export function renderHistory(database: string): string {
         if (message.role === 'system') continue;
         ensureSession();
         if (message.role === 'user') {
-          const label = entry.kind === 'pi.compaction' ? 'compaction' : 'user';
+          const label = entry.kind === 'pi.compaction' ? 'compaction' : entry.kind === 'philby.command' ? 'command' : 'user';
           const body = textOf(message.content);
           blocks.push(body ? `${header(entry.id, label, message.timestamp)}\n${body}` : header(entry.id, label, message.timestamp));
         } else if (message.role === 'assistant') {

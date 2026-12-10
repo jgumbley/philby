@@ -839,4 +839,33 @@ test('new session waits for in-flight input and admits later input into fresh co
     assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
   }finally{release();t.mock.restoreAll();await p.close();}
 });
+test('transcribe surfaces build failure without writing to the conversation and command writes reach the model',async()=>{
+  const transcribeDir=join(directory,'shared','transcribe');
+  mkdirSync(transcribeDir,{recursive:true});
+  writeFileSync(join(transcribeDir,'Makefile'),'build:\n\t@echo "transcribe build failed" >&2; exit 1\n');
+  const seen:string[][]=[];
+  const f=fixture([
+    async context=>{
+      const payload=await providerRequest(context);
+      seen.push(context.messages.filter(m=>m.role==='user').map(m=>String(m.content)));
+      assert.ok(payload.system.includes(guidance));
+      return fauxAssistantMessage('noted');
+    }
+  ]);
+  const p=await Frame.open('transcribe-awareness',f.models,model);
+  try {
+    await assert.rejects(p.operation({op:'transcribe'}),/transcribe build failed/);
+    assert.deepEqual(await p.operation({op:'capture'}),[]);
+    await p.conversation.submit({
+      type:'write',
+      entry:{kind:'philby.command',data:{command:'/transcribe',name:'transcribe',pane:'%9',log:'panes/transcribe/out.log',started:true},model:[{role:'user',content:'User ran /transcribe. Transcription started in pane transcribe (%9) (log: panes/transcribe/out.log).',timestamp:Date.now()}]}
+    },ctx);
+    assert.equal(f.faux.state.callCount,0);
+    assert.equal((await (await p.conversation.submit({type:'input',content:'summarize the recording'},ctx)).wait(ctx)).status,'done');
+    assert.deepEqual(seen,[['User ran /transcribe. Transcription started in pane transcribe (%9) (log: panes/transcribe/out.log).','summarize the recording']]);
+  } finally {
+    rmSync(transcribeDir,{recursive:true,force:true});
+    await p.close();
+  }
+});
 test.after(()=>rmSync(directory,{recursive:true,force:true}));

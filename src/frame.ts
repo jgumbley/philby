@@ -4,6 +4,7 @@ import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import type { Models } from '@earendil-works/pi-ai/models';
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { readFileSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
@@ -18,6 +19,21 @@ import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFr
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
 const sharedMakefilePath=join(root,'shared','Makefile');
+function buildTranscribe() {
+  return new Promise<void>((resolve,reject)=>{
+    execFile('make',['--no-print-directory','-s','-C',join(root,'shared','transcribe'),'build'],{encoding:'utf8'},(error,stdout,stderr)=>{
+      if(!error) {resolve();return;}
+      const detail=(stderr || stdout).trim();
+      reject(Error(detail || error.message));
+    });
+  });
+}
+export const paneCommands={
+  transcribe:{name:'transcribe',target:'transcribe-record',logging:undefined,build:buildTranscribe},
+  lg:{name:'lg',target:'lg-view',logging:false},
+  wiki:{name:'wiki',target:'wiki-pane-view',logging:false},
+} as const satisfies Record<string,{name:string;target:string;logging:boolean|undefined;build?:()=>Promise<void>}>;
+export type PaneCommand = keyof typeof paneCommands;
 export async function capture(conversation:Conversation, all=false) {
   if(!all) return (await conversation.context(ctx)).entries;
   const entries=[];
@@ -143,6 +159,27 @@ export class Frame {
         if(typeof c.name!=='string') throw Error('Supply PANE=<name>');
         await stopPane(this.id,c.name);
         return {stopped:true};
+      }
+      case 'transcribe':
+      case 'lg':
+      case 'wiki': {
+        const spec=paneCommands[c.op];
+        if('build' in spec) await spec.build();
+        if(this.closing) throw Error('Frame is closing');
+        const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging);
+        this.hasLaunchedPanes=true;
+        const command=`/${c.op}`;
+        const note=receipt.started
+          ? `User ran ${command}. Pane ${receipt.name} (${receipt.pane}) started${receipt.log ? ` (log: ${receipt.log})` : ''}.`
+          : `User ran ${command}. Pane ${receipt.name} (${receipt.pane}) is already running${receipt.log ? ` (log: ${receipt.log})` : ''}.`;
+        await this.admit(async()=>{
+          if(this.closing) throw Error('Frame is closing');
+          await this.conversation.submit({
+            type:'write',
+            entry:{kind:'philby.command',data:{command,...receipt},model:[{role:'user',content:note,timestamp:Date.now()}]}
+          },ctx);
+        });
+        return receipt;
       }
       case 'model': {
         const target=typeof c.provider==='string' && typeof c.modelId==='string' ? this.models.getModel(c.provider,c.modelId) : undefined;

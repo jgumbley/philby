@@ -624,3 +624,107 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
     rmSync(sandbox,{recursive:true,force:true});
   }
 });
+
+test('/transcribe, /lg and /wiki start panes from the TUI and record them for the agent',async()=>{
+  const sandbox=mkdtempSync(join(tmpdir(),'philby-cmd-panes-'));
+  const fixtureRoot=join(sandbox,'root'),shared=join(fixtureRoot,'shared'),dist=join(fixtureRoot,'dist');
+  const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
+  const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
+  const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
+  const frameDir=join(frameEnv.PHILBY_FRAMES_DIR,'scribe');
+  const file=join(frameDir,'transcript.txt');
+  const screen=()=>screenOf('philby:scribe');
+  mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(join(shared,'panes'),{recursive:true});mkdirSync(dist);
+  for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe' && name!=='panes')) {
+    if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
+    else symlinkSync(join(root,'shared',entry),join(shared,entry));
+  }
+  for(const entry of ['tmux','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
+  symlinkSync(join(root,'dist','src'),join(dist,'src'));
+  writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
+  writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
+  writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
+  writeFileSync(join(shared,'panes','Makefile'),[
+    `ROOT := ${fixtureRoot}`,
+    '.PHONY: transcribe-record lg-view wiki-pane-view',
+    'transcribe-record:',
+    '\t@exec "$(ROOT)/dist/transcribe"',
+    'lg-view:',
+    '\t@echo ready >> lg.txt; read -r stop',
+    'wiki-pane-view:',
+    '\t@echo ready >> wiki.txt; read -r stop',
+    '',
+  ].join('\n'));
+  writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
+  try {
+    await agent('open');
+    await until(async()=>{
+      const text=await screen();
+      return text.includes('/transcribe') && text.includes('/lg') && text.includes('/wiki');
+    });
+    for(const name of ['transcribe','lg','wiki']) {
+      await tmux('send-keys','-t','philby:scribe','C-u',`/${name} extra`,'Enter');
+      await until(async()=>(await screen()).includes(`/${name} takes no arguments; got: extra`));
+    }
+    await tmux('send-keys','-t','philby:scribe','C-u','/toString','Enter');
+    await until(async()=>(await screen()).includes('Unknown command: /toString'));
+    assert.deepEqual(JSON.parse(await agent('pane-list')),[]);
+
+    const panes=async()=>JSON.parse(await agent('pane-list')) as {name:string;pane:string;target:string;source:string;log:string|null}[];
+    const paneBy=(name:string)=>panes().then(list=>list.find(item=>item.name===name)!);
+
+    await tmux('send-keys','-t','philby:scribe','C-u','/transcribe','Enter');
+    await until(async()=>existsSync(file));
+    const transcribe=await paneBy('transcribe');
+    assert.equal(transcribe.target,'transcribe-record');
+    assert.ok(transcribe.log);
+    await until(async()=>{
+      const text=await screen();
+      return text.includes(`Started transcribe in pane ${transcribe.pane}.`) && text.includes('User ran /transcribe.');
+    });
+
+    await tmux('send-keys','-t','philby:scribe','/lg','Enter');
+    await until(async()=>existsSync(join(frameDir,'lg.txt')));
+    const lg=await paneBy('lg');
+    assert.equal(lg.target,'lg-view');
+    assert.equal(lg.log,null);
+    assert.equal(existsSync(join(frameDir,'panes','lg','out.log')),false);
+    await until(async()=>(await screen()).includes(`Started lg in pane ${lg.pane}.`));
+
+    await tmux('send-keys','-t','philby:scribe','/wiki','Enter');
+    await until(async()=>existsSync(join(frameDir,'wiki.txt')));
+    const wiki=await paneBy('wiki');
+    assert.equal(wiki.target,'wiki-pane-view');
+    assert.equal(wiki.log,null);
+    assert.equal(existsSync(join(frameDir,'panes','wiki','out.log')),false);
+    await until(async()=>(await screen()).includes(`Started wiki in pane ${wiki.pane}.`));
+
+    assert.doesNotMatch(await screen(),/Received:/);
+
+    for(const [name,pane] of [['transcribe',transcribe],['lg',lg],['wiki',wiki]] as const) {
+      await tmux('send-keys','-t','philby:scribe',`/${name}`,'Enter');
+      await until(async()=>(await screen()).includes(`${name} already running in pane ${pane.pane}.`));
+    }
+    assert.equal((await panes()).length,3);
+    assert.equal(JSON.parse(await command('-C',shared,'lg','id=scribe')).started,false);
+    assert.equal(JSON.parse(await command('-C',shared,'wiki-pane','id=scribe')).started,false);
+
+    await tmux('send-keys','-t','philby:scribe','summarise the meeting','Enter');
+    await until(async()=>(await screen()).includes('Received: summarise the meeting'));
+    const history=await run(process.execPath,['dist/src/history.js'],undefined,{...frameEnv,id:'scribe'});
+    assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/transcribe\. Pane transcribe/);
+    assert.match(history,/User ran \/lg\. Pane lg/);
+    assert.match(history,/User ran \/wiki\. Pane wiki/);
+    assert.match(history,/Pane transcribe .* is already running/);
+    assert.match(history,/Pane lg .* is already running/);
+    assert.match(history,/Pane wiki .* is already running/);
+    assert.ok(history.includes(transcribe.log!));
+
+    await tmux('send-keys','-t','philby:scribe','/close','Enter');
+    await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\n');
+  } finally {
+    await agent('cleanup').catch(()=>{});
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    rmSync(sandbox,{recursive:true,force:true});
+  }
+});

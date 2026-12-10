@@ -3,7 +3,7 @@ import { TuiMainScreen, ProcessTerminal, Input, SelectList, Editor, Markdown, Te
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
 import { modelScope } from './models.js';
-import { Frame, ctx } from './frame.js';
+import { Frame, ctx, paneCommands, type PaneCommand } from './frame.js';
 import { validateFrameId } from './store.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
@@ -84,7 +84,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       } else {
         const text=textContent(m.content);
         if(m.role==='assistant') for(const warning of assistantWarnings(m)) history.addChild(new Text('! '+warning,0,0));
-        if(text) history.addChild(new Markdown(m.role==='user'?`**you**  ${text}`:text,0,1,theme));
+        if(e.kind==='philby.command') {if(text) history.addChild(new Text(dim(`› ${text}`),0,0));}
+        else if(text) history.addChild(new Markdown(m.role==='user'?`**you**  ${text}`:text,0,1,theme));
         if(m.role==='assistant') for(const c of m.content) if(c.type==='toolCall') history.addChild(new Text(dim(`› ${c.name} ${expanded ? JSON.stringify(c.arguments) : ''}`),0,0));
       }
     }
@@ -104,7 +105,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`› ${tool.name} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
-    info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/model · /new · /stop · /close · /quit · Esc stop · Ctrl-O tool output`));
+    info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/transcribe · /lg · /wiki · /model · /new · /stop · /close · /quit · Esc stop · Ctrl-O tool output`));
     tui.requestRender();
   };
   state.start(async call=>{
@@ -156,6 +157,12 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
         panel='Cancelling all work…';render();
         await frame.operation({op:'new'});
         panel='All work cancelled. Fresh session started.';
+      } else if(command.startsWith('/') && Object.hasOwn(paneCommands,command.slice(1))) {
+        if(rest) throw Error(`${command} takes no arguments; got: ${rest}`);
+        const op=command.slice(1) as PaneCommand;
+        panel=`Starting ${op}…`;render();
+        const receipt=await frame.operation({op}) as {name:string;pane:string;started:boolean};
+        panel=receipt.started ? `Started ${receipt.name} in pane ${receipt.pane}.` : `${receipt.name} already running in pane ${receipt.pane}.`;
       } else if(command.startsWith('/')) throw Error(`Unknown command: ${command}`);
       else { await frame.operation({op:'input',content:input});panel=''; }
       editor.addToHistory(input);editor.setText('');render();
