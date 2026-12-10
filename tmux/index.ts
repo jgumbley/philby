@@ -1,4 +1,4 @@
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -7,17 +7,22 @@ import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
 import { root, framesRoot, runtimeDir, runtimeSocket, shortHash, markUsed, paths, validateFrameId } from '../src/store.js';
 import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
-import { request, running } from '../src/ipc.js';
-import { confirmClose } from './confirm-close.js';
+import { running } from '../src/ipc.js';
 import { installKittyNavigation } from './kitty.js';
 import { withTmuxPassthrough } from './kitty-route.js';
-import { resumeEditor } from './pane-run.js';
 
 export { root, framesRoot, runtimeDir };
 type BrowserName = 'chrome' | 'firefox';
 type BrowserView = {name:BrowserName;pane:string;pid:number;dead:boolean};
 
 const launcher=fileURLToPath(new URL('../src/launch.js',import.meta.url));
+const panesBin=join(fileURLToPath(new URL('../..',import.meta.url)),'target','release','panes');
+function panes(args:string[]) {
+  const result=spawnSync(panesBin,args,{encoding:'utf8'});
+  if(result.error) throw result.error;
+  if(result.status!==0) throw Error(result.stderr.trim() || `panes exited ${result.status}`);
+  return result.stdout;
+}
 const server=()=>process.env.PHILBY_TMUX_SOCKET || `philby-${shortHash(framesRoot,12)}`;
 const launchDirectory=()=>join(runtimeDir,`launch-${shortHash(server())}`);
 const environmentFiles=new Map<boolean,string>();
@@ -49,8 +54,9 @@ function launch(action:string,...args:string[]) {
 }
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function installControls() {
+  const closeViewCmd=['env',`PHILBY_ROOT=${root}`,`PHILBY_FRAMES_DIR=${framesRoot}`,`PHILBY_TMUX_SOCKET=${server()}`,panesBin,'close-view'].map(quote).join(' ');
   tmux(['set-option','-g','@philby_new_window',launch('new'),';',
-    'set-option','-g','@philby_close_view',launch('close-view'),';',
+    'set-option','-g','@philby_close_view',closeViewCmd,';',
     'source-file',join(root,'tmux','close.conf')]);
 }
 function createWindow(name:string,cwd:string,format:string,...command:string[]) {
@@ -116,19 +122,20 @@ export async function openSelector() {
   try {
     const windows=tmux(['list-windows','-t','philby','-F','#{window_id}\t#{window_name}'],true).stdout || '';
     let target=windows.split('\n').find(s=>s.split('\t')[1]==='+')?.split('\t')[0];
-    if(!target) target=createWindow('+',root,'#{window_id}',launch('name'));
+    if(!target) {
+      const cmd=['env',`PHILBY_ROOT=${root}`,`PHILBY_FRAMES_DIR=${framesRoot}`,`PHILBY_TMUX_SOCKET=${server()}`,`PI_CODING_AGENT_DIR=${piAgentDir}`,`PHILBY_NODE=${process.execPath}`,panesBin,'pick-frame'].map(quote).join(' ');
+      target=createWindow('+',root,'#{window_id}',cmd);
+    }
     installControls();
     tmux(['select-window','-t',target]);
   } finally {mutex.close();}
   if(process.stdin.isTTY) await attach('+');
 }
 export function openShell() {
-  tmux(['new-window','-t','philby:','-c',root]);
+  panes(['open-shell',server(),root]);
 }
 export function showEditorPane(pane:string,label:string) {
-  tmux(['rename-window','-t',pane,'--',label,';',
-    'select-pane','-t',pane,'-T',label,';',
-    'select-window','-t',pane,';','select-pane','-t',pane,';',...resumeEditor(pane)]);
+  panes(['show-editor-pane',server(),root,pane,label]);
 }
 type PaneSource = 'frame' | 'shared';
 function paneName(name:string) {
@@ -145,18 +152,11 @@ function identifyOwner(window:string,pane:string,id:string) {
     'set-option','-w','-t',window,'@philby_agent',pane]);
 }
 function ownerWindow(id:string) {
-  const rows=paneList('#{session_name}\t#{window_id}\t#{pane_id}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_pane}').split('\n').map(line=>line.split('\t'));
-  const found=rows.filter(([session,,pane,frame,agent,child])=>session==='philby' && !child && frame===id && agent===pane);
-  if(found.length>1) throw Error(`Multiple agent windows for ${id}`);
-  return found[0]?.[1];
+  return JSON.parse(panes(['owner-window',server(),root,id])) as string | null ?? undefined;
 }
 export function listFramePanes(id:string) {
   validateFrameId(id);
-  const format='#{session_name}\t#{@philby_frame}\t#{window_id}\t#{pane_id}\t#{@philby_view}\t#{@philby_pane}\t#{@philby_target}\t#{@philby_source}\t#{@philby_log}';
-  return paneList(format).split('\n').flatMap(line=>{
-    const [session,owner,window,pane,view,name,target,source,log]=line.split('\t');
-    return session==='philby' && owner===id && pane===view && name ? [{name,window,pane,target,source,log:log || null}] : [];
-  });
+  return JSON.parse(panes(['list-frame-panes',server(),root,id])) as {name:string;window:string;pane:string;target:string;source:string;log:string | null}[];
 }
 export function startPane(id:string,name:string,target:string,source:PaneSource='frame',logging?:boolean) {
   validateFrameId(id);
@@ -211,83 +211,20 @@ export async function stopPane(id:string,name:string) {
   await closeProcessPane(view);
 }
 function removePane(pane:string) {
-  const result=tmux(['kill-pane','-t',pane],true);
-  if(result.status!==0 && paneList('#{pane_id}').split('\n').includes(pane)) throw Error(result.stderr);
+  panes(['remove-pane',server(),root,pane]);
 }
 async function closeProcessPane(view:ReturnType<typeof listFramePanes>[number]) {
-  if(view.source==='shared' && view.target==='transcribe-record') {
-    const state=()=>paneList('#{pane_id} #{pane_dead}').split('\n').find(row=>row.startsWith(view.pane+' '));
-    if(state()===view.pane+' 0') {
-      const sent=tmux(['send-keys','-t',view.pane,'Enter'],true);
-      if(sent.status!==0 && state()) throw Error(sent.stderr);
-      const deadline=Date.now()+10000;
-      while(state()===view.pane+' 0') {
-        if(Date.now()>=deadline) {
-          removePane(view.pane);
-          throw Error('Recorder timed out finalizing; the last phrase may be incomplete');
-        }
-        await sleep(50);
-      }
-      if(state()) throw Error('Recorder failed to finalize; inspect its pane log: '+view.log);
-      return;
-    }
-  }
-  removePane(view.pane);
+  panes(['close-process-pane',server(),root,view.pane,view.source,view.target,view.log ?? '']);
 }
 export async function closeFramePanes(id:string) {
   const results=await Promise.allSettled(listFramePanes(id).map(closeProcessPane));
   for(const result of results) if(result.status==='rejected') throw result.reason;
 }
-export async function confirmCloseView(pane:string) {
-  const row=paneList('#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}')
-    .split('\n').map(line=>line.split('\t')).find(([session,target])=>session==='philby' && target===pane);
-  if(!row) return;
-  const [,,browser,pid,id,agent,view]=row;
-  if(browser==='chrome' || browser==='firefox') {
-    if(await confirmClose('pane',browser)) closeBrowserPane(browser,pane,Number(pid));
-    return;
-  }
-  if(pane!==agent && pane!==view) return;
-  const kind=pane===agent?'frame':'pane';
-  const label=kind==='frame'?id:tmux(['display-message','-p','-t',pane,'#{window_name}']).stdout.trimEnd();
-  if(await confirmClose(kind,label)) await closeView(id,pane,kind);
-}
-async function closeView(id:string,pane:string,kind:'frame'|'pane') {
-  validateFrameId(id);
-  if(!/^%\d+$/.test(pane)) throw Error('Expected a tmux pane ID');
-  const mutex=openingLock();
-  let closing:Promise<unknown>|undefined;
-  try {
-    const row=paneList('#{session_name}\t#{pane_id}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}')
-      .split('\n').map(line=>line.split('\t')).find(([session,target,owner])=>session==='philby' && target===pane && owner===id);
-    if(!row) return;
-    const [,,,agent,view,dead]=row;
-    if(kind==='frame' ? agent!==pane : view!==pane) throw Error('Selected terminal ownership changed');
-    if(kind==='frame' && dead==='0' && await running(id)) {
-      closing=request(id,{op:'close',pane});
-    } else {
-      if(kind==='frame') {
-        await closeFramePanes(id);
-        removePane(pane);
-      } else {
-        const owned=listFramePanes(id).find(view=>view.pane===pane);
-        if(owned) await closeProcessPane(owned);
-      }
-    }
-  } finally {mutex.close();}
-  if(closing) {
-    await closing;
-    removePane(pane);
-  }
-}
 export function defaultBrowser(id:string) {
   return frameEnvironment(paths(id).tools,id,framesRoot).DEFAULT_BROWSER;
 }
 export function browserViews():BrowserView[] {
-  return paneList('#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}').trim().split('\n').flatMap(line=>{
-    const [session,pane,pid,dead,name]=line.split('\t');
-    return session==='philby' && (name==='chrome' || name==='firefox') ? [{name,pane,pid:Number(pid),dead:dead==='1'}] : [];
-  });
+  return JSON.parse(panes(['browser-views',server(),root])) as BrowserView[];
 }
 export function browserSocket(name:BrowserName) {
   return runtimeSocket(`${server()}:${name}`,'@b');
@@ -380,8 +317,6 @@ export async function closeBrowsers() {
   if(failures.length) throw Error(failures.map(String).join('\n'));
 }
 export function stopServer() {
-  rmSync(launchDirectory(),{recursive:true,force:true});
   environmentFiles.clear();
-  tmux(['kill-session','-t','philby'],true);
-  tmux(['kill-server'],true);
+  panes(['stop-server',server(),root,launchDirectory()]);
 }

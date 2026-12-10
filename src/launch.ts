@@ -23,9 +23,6 @@ try {
     const {runPane}=await import('../tmux/pane-run.js');
     const [id,name,target,source]=args;
     await runPane(id,name,target,source,ready);
-  } else if(action==='close-view') {
-    const {confirmCloseView}=await import('../tmux/index.js');
-    await confirmCloseView(args[0]);
   } else {
     process.argv.splice(2,1);
     await import('./cli.js');

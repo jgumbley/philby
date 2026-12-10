@@ -1,13 +1,15 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
 
 const prefix = '\x1bP@kitty-cmd';
 const terminator = '\x1b\\';
+const panesBin = join(fileURLToPath(new URL('../..', import.meta.url)), 'target', 'release', 'panes');
 
 export function encodeKittyCommand(command: object, depth: number): string {
   if (!Number.isSafeInteger(depth) || depth < 0) throw Error('Invalid tmux passthrough depth');
-  let encoded = `${prefix}${JSON.stringify(command)}${terminator}`;
-  for (let i = 0; i < depth; i++) encoded = `\x1bPtmux;${encoded.replaceAll('\x1b', '\x1b\x1b')}${terminator}`;
-  return encoded;
+  return execFileSync(panesBin, ['encode-kitty', String(depth)], { input: JSON.stringify(command), encoding: 'utf8' });
 }
 
 function request(input: NodeJS.ReadStream, output: NodeJS.WriteStream, depth: number, cmd: string, payload: object): Promise<unknown> {

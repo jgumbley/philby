@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { framesRoot, validateFrameId, locked, paths, lastUsed } from './store.js';
+import { framesRoot, validateFrameId, locked, paths } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
@@ -8,7 +8,7 @@ import { loginProvider } from './login.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
 import { Frame } from './frame.js';
-import { selectFrame, startTui } from './tui.js';
+import { startTui } from './tui.js';
 import { openFrame, openSelector, openShell, closeBrowsers, stopServer } from '../tmux/index.js';
 import { confirm } from '../tmux/confirm-close.js';
 import type { listFramePanes } from '../tmux/index.js';
@@ -39,7 +39,6 @@ async function main() {
   if(command==='config-lint') {console.log('Instance configuration valid.');return;}
   if(command==='login') return loginProvider({provider:process.argv[3] || process.env.PROVIDER,auth:process.env.AUTH});
   for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
-  if(command==='name') return selectFrame(openFrame,await Promise.all(saved().sort().map(async id=>({id,running:!!await running(id),lastUsed:lastUsed(id)}))));
   if(command==='new') return openSelector();
   if(command==='open') return destination?openFrame(validateFrameId(destination)):openSelector();
   if(command==='cleanup') return cleanup();

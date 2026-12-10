@@ -1,16 +1,18 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { basename, join } from 'node:path';
 import { createInterface, type Interface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+const panesBin = join(fileURLToPath(new URL('../..', import.meta.url)), 'target', 'release', 'panes');
+
 export function editorDocument(source:string,target:string) {
-  const prefix='edit-file-';
-  if(source==='shared' && target.startsWith(prefix)) return Buffer.from(target.slice(prefix.length),'base64url').toString('utf8');
+  const result = execFileSync(panesBin, ['editor-document', source, target], { encoding: 'utf8' });
+  return result || undefined;
 }
 
 export function resumeEditor(pane:string) {
-  return ['if-shell','-F','-t',pane,'#{@philby_editor_idle}',
-    `set-option -pu -t ${pane} @philby_editor_idle ; wait-for -S philby-editor-${pane}`];
+  return JSON.parse(execFileSync(panesBin, ['resume-editor', pane], { encoding: 'utf8' })) as string[];
 }
 
 async function waitForEditor(pane:string,input:Interface,prompt:string) {

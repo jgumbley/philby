@@ -16,7 +16,6 @@ fn fixture(root: &Path) {
         "common.mk",
         "clipboard.mk",
         "Cargo.toml",
-        "Cargo.lock",
         ".clippy.toml",
         "rustfmt.toml",
         "tests/fixtures/consumer.mk",

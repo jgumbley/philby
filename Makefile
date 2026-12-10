@@ -4,7 +4,7 @@ SHELL := /bin/bash
 include platform.mk
 include shared/graphwiki/clipboard.mk
 export id PHILBY_DETACHED
-.PHONY: run window build config-lint lint units test acceptance digest ingest quit cleanup clean
+.PHONY: run window build config-lint lint units test acceptance digest ingest quit cleanup clean rust-lint rust-test rust-build
 define success
 	@exec >&2; \
 	printf '\033[32m\n'; \
@@ -23,8 +23,23 @@ dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.js
 	npm run build
 	@touch dist/.built
 
-build: dist/.built
-	@$(MAKE) --no-print-directory -C shared/graphwiki compile
+RUST_SOURCES := $(wildcard Cargo.toml Cargo.lock shared/graphwiki/Cargo.toml shared/graphwiki/src/*.rs shared/graphwiki/src/*/*.rs tmux/Cargo.toml tmux/src/*.rs)
+
+rust-lint:
+	@cargo fmt --all -- --check
+	@cargo clippy --workspace --locked --all-targets -- -D warnings
+	@$(MAKE) --no-print-directory -C shared/graphwiki clippy
+
+rust-test: rust-lint
+	@cargo test --workspace --locked
+
+rust-build: rust-test
+	@cargo build --workspace --locked --release --quiet
+
+target/release/graphwiki target/release/panes: $(RUST_SOURCES)
+	@$(MAKE) --no-print-directory rust-build >&2
+
+build: dist/.built target/release/graphwiki target/release/panes
 config-lint: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js config-lint
 .PHONY: provider-models login frame-config-lint
@@ -46,7 +61,7 @@ lint: node_modules/
 	@$(MAKE) --no-print-directory -C shared/ocr lint
 	@$(MAKE) --no-print-directory -C shared/slides lint
 	@$(MAKE) --no-print-directory -C shared/google-workspace lint
-	@$(MAKE) --no-print-directory -C shared/graphwiki lint
+	@$(MAKE) --no-print-directory rust-lint
 	$(success)
 UNIT_TESTS := $(addsuffix .test.ts,$(addprefix test/,frame-config models settings store tui varlock))
 units: build
@@ -59,7 +74,7 @@ test: units lint
 	@$(MAKE) --no-print-directory -C shared/ocr test
 	@$(MAKE) --no-print-directory -C shared/slides test
 	@$(MAKE) --no-print-directory -C shared/google-workspace test
-	@$(MAKE) --no-print-directory -C shared/graphwiki test
+	@cargo test --workspace --locked
 	$(success)
 acceptance:
 	@$(MAKE) --no-print-directory -C shared/browser acceptance
@@ -71,6 +86,6 @@ ingest:
 	$(copy_digest)
 	$(success)
 clean:
-	@$(MAKE) --no-print-directory -C shared/graphwiki clean
+	@cargo clean
 	rm -rf node_modules dist shared/browser/dist package-lock.json
 	$(success)
