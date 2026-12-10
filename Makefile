@@ -70,5 +70,6 @@ ingest:
 	$(copy_digest)
 	$(success)
 clean:
+	@$(MAKE) --no-print-directory -C shared/graphwiki clean
 	rm -rf node_modules dist shared/browser/dist package-lock.json
 	$(success)
