@@ -5,6 +5,7 @@ import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works
 import { modelScope } from './models.js';
 import { Frame, ctx, paneCommands, type PaneCommand } from './frame.js';
 import { validateFrameId } from './store.js';
+import { confirm } from '../tmux/confirm-close.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
 const accent=(s:string)=>`\x1b[36m${s}\x1b[39m`;
@@ -66,7 +67,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   const editor=new Editor(tui,{borderColor:dim,selectList:selectTheme});
   const input=new Container();input.addChild(editor);
   tui.addChild(header);tui.addChild(history);tui.addChild(activity);tui.addChild(info);tui.addChild(input);tui.setFocus(editor);
-  let expanded=false;let panel='';let confirmQuit=false;let quitting=false;
+  let expanded=false;let panel='';let confirming=false;let quitting=false;
   let loader:Loader|undefined;let startedAt=0;
   let modelPicker:ModelSelectorComponent|undefined;let selectingModel=false;
   const state=await frame.conversation.watch(ctx);
@@ -74,6 +75,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   let transcript=await frame.conversation.context(ctx);
   const currentModel=()=>(state.value.docs[AgentDoc.definition.kind] as AgentState | undefined)?.model;
   const render=()=>{
+    if(confirming) return;
     history.clear();
     for(const e of transcript.entries) {
       for(const m of e.model || []) {
@@ -105,7 +107,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`› ${tool.name} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
-    info.setText(confirmQuit ? 'Quit all Philby frames? [y/n]' : panel || dim(`/transcribe · /lg · /wiki · /model · /new · /stop · /close · /quit · Esc stop · Ctrl-O tool output`));
+    info.setText(panel || dim(`/transcribe · /lg · /wiki · /model · /new · /stop · /close · /quit · Esc stop · Ctrl-O tool output`));
     tui.requestRender();
   };
   state.start(async call=>{
@@ -139,16 +141,22 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     panel=[...selection.errors,'Choose a model · Type to search · ↑/↓ select · Enter applies · Esc cancels'].join('\n');render();
   }
   async function submit(input:string) {
-    if(quitting) return;
+    if(quitting || confirming) return;
     try {
-      if(confirmQuit) {
-        const answer=input.trim().toLowerCase();editor.setText('');
-        if(answer==='y') {confirmQuit=false;quitting=true;panel='Closing all Philby frames…';render();await quit();return;}
-        if(answer==='n') {confirmQuit=false;panel='Quit cancelled.';}
-        render();return;
-      }
       const [command,...parts]=input.split(' ');const rest=parts.join(' ');
-      if(command==='/quit') {confirmQuit=true;editor.setText('');render();return;}
+      if(command==='/quit') {
+        if(rest) throw Error(`/quit takes no arguments; got: ${rest}`);
+        editor.setText('');
+        confirming=true;
+        tui.stop({preserveScreen:true});
+        let confirmed=false;
+        try {confirmed=await confirm('Quit all Philby frames?');}
+        finally {confirming=false;}
+        if(frame.closing) return;
+        tui.start();
+        if(confirmed) {quitting=true;panel='Closing all Philby frames…';render();tui.renderNow();await quit();return;}
+        panel='Quit cancelled.';render();tui.renderNow();return;
+      }
       if(command==='/close') {await frame.close();return;}
       if(command==='/model') {await chooseModel();return;}
       if(command==='/stop') await frame.operation({op:'stop'});
@@ -170,18 +178,17 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   }
   editor.onSubmit=input=>{void submit(input);};
   tui.addInputListener(data=>{
-    if(quitting) return {consume:true};
+    if(quitting || confirming) return {consume:true};
     if(modelPicker) {
       if(selectingModel) return {consume:true};
       if(matchesKey(data,'escape') || matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d')) {closeModelPicker('Model selection cancelled.');return {consume:true};}
       modelPicker.handleInput(data);
       tui.requestRender();return {consume:true};
     }
-    if(confirmQuit && (matchesKey(data,'escape') || matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d'))) {confirmQuit=false;panel='Quit cancelled.';editor.setText('');render();return {consume:true};}
     if(matchesKey(data,'ctrl+o')) {expanded=!expanded;render();return {consume:true};}
     if(matchesKey(data,'escape')) {void frame.operation({op:'stop'}).catch(frame.onError);return {consume:true};}
     if(matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d')) {void frame.close().catch(frame.onError);return {consume:true};}
   });
-  frame.onClose=()=>{modelPicker?.dispose();loader?.stop();clearInterval(timer);void state.stop();tui.stop();};
+  frame.onClose=()=>{modelPicker?.dispose();loader?.stop();clearInterval(timer);void state.stop();if(!confirming) tui.stop();};
   tui.start();render();
 }

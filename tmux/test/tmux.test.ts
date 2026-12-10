@@ -159,7 +159,11 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await make('id=worker');
     await request('alpha',{op:'close'});
     await until(async()=> (await tmux('list-windows','-F','#{window_name}')).trim()==='worker');
-    terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
+    terminal=spawn(...terminalCommand(['make','--no-print-directory','id=worker']),{env:{...env,PHILBY_DETACHED:'',TMUX:'',KITTY_WINDOW_ID:'',TERM:'xterm-256color'},stdio:['pipe','pipe','pipe']});
+    let output='';
+    terminal.stdout!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
+    terminal.stderr!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
+    const exited=new Promise<number|null>((resolve,reject)=>{terminal!.once('error',reject);terminal!.once('exit',code=>resolve(code));});
     await until(async()=> (await tmux('list-clients','-F','#{client_name}')).trim()!=='');
     terminal.stdin!.write('\x1b[1;5F');
     const chooser=await selectorByName();
@@ -169,15 +173,24 @@ test('the selector reopens the saved frame and quit closes both frames after con
     assert.equal((await tmux('display-message','-p','#{window_name}')).trim(),'alpha');
     const quit=async()=>{
       await tmux('send-keys','-t','philby:alpha','/quit','Enter');
-      await until(async()=> (await screenOf('philby:alpha')).includes('Quit all Philby frames? [y/n]'));
+      await until(async()=>{
+        const text=await screenOf('philby:alpha');
+        return text.includes('Quit all Philby frames?') && text.includes('[No]') && text.includes('[Yes]');
+      });
     };
     await quit();
     await tmux('send-keys','-t','philby:alpha','Escape');
     await until(async()=> (await screenOf('philby:alpha')).includes('Quit cancelled.'));
+    await quit();
+    await tmux('send-keys','-t','philby:alpha','Enter');
+    await until(async()=> (await screenOf('philby:alpha')).includes('Quit cancelled.'));
     assert.deepEqual((await tmux('list-windows','-F','#{window_name}')).trim().split('\n').sort(),['alpha','worker']);
     await quit();
-    await tmux('send-keys','-t','philby:alpha','y','Enter');
+    await tmux('send-keys','-t','philby:alpha','Right','Enter');
     await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
+    terminal.stdin!.end();
+    assert.equal(await exited,0,output);
+    assert.match(stripVTControlCharacters(output),/run accomplished/);
     assert.equal(await running('alpha'),undefined);
     assert.equal(await running('worker'),undefined);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);

@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { framesRoot, validateFrameId, locked, paths, lastUsed } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
@@ -11,6 +10,7 @@ import { recordSearch } from './search-record.js';
 import { Frame } from './frame.js';
 import { selectFrame, startTui } from './tui.js';
 import { openFrame, openSelector, openShell, closeBrowsers, stopServer } from '../tmux/index.js';
+import { confirm } from '../tmux/confirm-close.js';
 import type { listFramePanes } from '../tmux/index.js';
 import { editorDocument } from '../tmux/pane-run.js';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
@@ -44,16 +44,9 @@ async function main() {
   if(command==='open') return destination?openFrame(validateFrameId(destination)):openSelector();
   if(command==='cleanup') return cleanup();
   if(command==='quit') {
-    const input=createInterface({input:process.stdin,output:process.stdout});
-    process.stdout.write('Quit all Philby frames? [y/n] ');
-    for await(const answer of input) {
-      const choice=answer.trim().toLowerCase();
-      if(choice!=='y' && choice!=='n') {process.stdout.write('Quit all Philby frames? [y/n] ');continue;}
-      input.close();
-      if(choice==='y') await cleanup();else console.log('Quit cancelled.');
-      return;
-    }
-    console.log('Quit cancelled.');return;
+    if(await confirm('Quit all Philby frames?')) await cleanup();
+    else console.log('Quit cancelled.');
+    return;
   }
   if(command==='window') return openShell();
   if(command==='search') {

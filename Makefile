@@ -35,8 +35,10 @@ frame-config-lint: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
 run: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js open
+	$(success)
 window quit cleanup: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
+	$(success)
 lint: node_modules/
 	@npm run lint
 	@$(MAKE) --no-print-directory -C shared/browser lint

@@ -380,7 +380,8 @@ export async function closeBrowsers() {
   if(failures.length) throw Error(failures.map(String).join('\n'));
 }
 export function stopServer() {
-  tmux(['kill-server'],true);
   rmSync(launchDirectory(),{recursive:true,force:true});
   environmentFiles.clear();
+  tmux(['kill-session','-t','philby'],true);
+  tmux(['kill-server'],true);
 }
