@@ -1,7 +1,9 @@
+use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Command, Output},
     thread,
@@ -280,5 +282,101 @@ pub fn stop_server(server: &str, root: &Path, launch_dir: &Path) -> Result<(), S
     let _ = fs::remove_dir_all(launch_dir);
     let _ = tmux(server, root, &["kill-session", "-t", "philby"], true)?;
     let _ = tmux(server, root, &["kill-server"], true)?;
+    Ok(())
+}
+
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| e.to_string())
+}
+
+pub fn opening_lock(runtime_dir: &Path) -> Result<Connection, String> {
+    ensure_private_dir(runtime_dir)?;
+    let conn = Connection::open(runtime_dir.join("open.sqlite")).map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA busy_timeout=15000; BEGIN EXCLUSIVE")
+        .map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+pub struct WindowSpec<'a> {
+    pub name: &'a str,
+    pub cwd: &'a Path,
+    pub format: &'a str,
+    pub command: &'a [&'a str],
+}
+
+pub fn create_window(server: &str, root: &Path, spec: &WindowSpec<'_>) -> Result<String, String> {
+    let has_session = tmux(server, root, &["has-session", "-t", "philby"], true)?
+        .status
+        .success();
+    let cwd_str = spec.cwd.to_string_lossy();
+    let mut args = if has_session {
+        vec!["new-window", "-t", "philby:"]
+    } else {
+        vec!["new-session", "-s", "philby"]
+    };
+    args.extend([
+        "-d",
+        "-P",
+        "-F",
+        spec.format,
+        "-n",
+        spec.name,
+        "-c",
+        &cwd_str,
+    ]);
+    args.extend(spec.command);
+    let output = tmux(server, root, &args, false)?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+pub fn install_controls(
+    server: &str,
+    root: &Path,
+    frames_root: &Path,
+    new_window_cmd: &str,
+) -> Result<(), String> {
+    let panes_bin = root.join("target").join("release").join("panes");
+    let close_parts = [
+        "env".to_string(),
+        format!("PHILBY_ROOT={}", root.display()),
+        format!("PHILBY_FRAMES_DIR={}", frames_root.display()),
+        format!("PHILBY_TMUX_SOCKET={server}"),
+        panes_bin.to_string_lossy().into_owned(),
+        "close-view".to_string(),
+    ];
+    let close_cmd = close_parts
+        .iter()
+        .map(|s| shell_quote(s))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let close_conf = root.join("tmux").join("close.conf");
+    let close_conf_str = close_conf.to_string_lossy();
+    tmux(
+        server,
+        root,
+        &[
+            "set-option",
+            "-g",
+            "@philby_new_window",
+            new_window_cmd,
+            ";",
+            "set-option",
+            "-g",
+            "@philby_close_view",
+            &close_cmd,
+            ";",
+            "source-file",
+            &close_conf_str,
+        ],
+        false,
+    )?;
     Ok(())
 }

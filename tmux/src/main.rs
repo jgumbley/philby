@@ -1,9 +1,11 @@
+mod browser;
 mod close;
 mod confirm;
 mod history;
 mod ipc_cli;
 mod kitty;
 mod kitty_route;
+mod orchestrate;
 mod pane_run;
 mod select;
 mod subagent;
@@ -108,10 +110,104 @@ fn run_terminal(refs: &[&str]) -> Result<bool, String> {
     result.map(|()| true)
 }
 
+fn read_stdin_json<T: serde::de::DeserializeOwned>() -> Result<T, String> {
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&input).map_err(|e| e.to_string())
+}
+
+fn run_browser(refs: &[&str]) -> Result<bool, String> {
+    match refs {
+        ["open-browser"] => {
+            let req: browser::OpenBrowserRequest = read_stdin_json()?;
+            let res = browser::open_browser(&req)?;
+            print!(
+                "{}",
+                serde_json::to_string(&res).map_err(|e| e.to_string())?
+            );
+        }
+        ["close-browser-pane", server, root, runtime_dir, name, pane, pid] => {
+            let ctx = browser::BrowserCtx {
+                server,
+                root: Path::new(root),
+                runtime_dir: Path::new(runtime_dir),
+            };
+            let target = browser::BrowserTarget {
+                name,
+                pane,
+                pid: pid.parse::<u32>().map_err(|e| e.to_string())?,
+            };
+            browser::close_browser_pane(&ctx, &target)?;
+        }
+        ["terminate-browser", server, root, runtime_dir, name, pane, pid] => {
+            let ctx = browser::BrowserCtx {
+                server,
+                root: Path::new(root),
+                runtime_dir: Path::new(runtime_dir),
+            };
+            let target = browser::BrowserTarget {
+                name,
+                pane,
+                pid: pid.parse::<u32>().map_err(|e| e.to_string())?,
+            };
+            browser::terminate_browser(&ctx, &target)?;
+        }
+        ["close-browsers", server, root, runtime_dir] => {
+            let ctx = browser::BrowserCtx {
+                server,
+                root: Path::new(root),
+                runtime_dir: Path::new(runtime_dir),
+            };
+            browser::close_browsers(&ctx)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn run_orchestrate(refs: &[&str]) -> Result<bool, String> {
+    match refs {
+        ["start-pane"] => {
+            let req: orchestrate::StartPaneRequest = read_stdin_json()?;
+            let res = orchestrate::start_pane(&req)?;
+            print!(
+                "{}",
+                serde_json::to_string(&res).map_err(|e| e.to_string())?
+            );
+        }
+        ["stop-pane", server, root, id, name] => {
+            orchestrate::stop_pane(server, Path::new(root), id, name)?;
+        }
+        ["close-frame-panes", server, root, id] => {
+            orchestrate::close_frame_panes(server, Path::new(root), id)?;
+        }
+        ["open-frame", payload] => {
+            let req: orchestrate::OpenFrameRequest =
+                serde_json::from_str(payload).map_err(|e| e.to_string())?;
+            orchestrate::open_frame(&req)?;
+        }
+        ["open-selector", payload] => {
+            let req: orchestrate::OpenSelectorRequest =
+                serde_json::from_str(payload).map_err(|e| e.to_string())?;
+            orchestrate::open_selector(&req)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    if run_tmux(&refs)? || run_ipc(&refs)? || run_subagent(&refs)? || run_terminal(&refs)? {
+    if run_tmux(&refs)?
+        || run_ipc(&refs)?
+        || run_subagent(&refs)?
+        || run_terminal(&refs)?
+        || run_orchestrate(&refs)?
+        || run_browser(&refs)?
+    {
         return Ok(());
     }
     match refs.as_slice() {
