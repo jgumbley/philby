@@ -1,11 +1,11 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { createRegistry, defineExtension, section, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation } from '@earendil-works/pi-durable';
+import { createRegistry, defineExtension, defineTool, section, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation } from '@earendil-works/pi-durable';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { readFileSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { lock, prepare, paths, root, framesRoot } from './store.js';
@@ -99,8 +99,33 @@ export class Frame {
       p.configuration=frameConfiguration(id,models,frameSettings,environment);
       if(!saved) writeFrameSettings(dirs.tools,frameSettings);
       p.env = new NodeExecutionEnv({cwd:dirs.tools, shellEnv:environment});
+      const showImage = defineTool({
+        name: 'show_image',
+        description: 'Display an image file inline in the Philby TUI using Kitty graphics protocol.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Path to the image file' },
+          },
+          required: ['path'],
+        } as const,
+        async execute(args) {
+          const { path } = args as { path: string };
+          const filePath = resolve(dirs.tools, path);
+          if (!existsSync(filePath)) throw Error(`Image not found: ${filePath}`);
+          const ext = extname(filePath).toLowerCase();
+          const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'image/png';
+          return {
+            output: [
+              { type: 'text', text: `Displayed ${path}` },
+              { type: 'image', data: readFileSync(filePath).toString('base64'), mimeType },
+            ],
+            details: { path: filePath },
+          };
+        },
+      });
       const registry = createRegistry(); registry.install(CodingTools);
-      registry.install(defineExtension({name:'philby', hooks:[frameContext], sections:[
+      registry.install(defineExtension({name:'philby', tools:[showImage], hooks:[frameContext], sections:[
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
         section('shared-makefile', () => p.configuration.sharedMakefile),

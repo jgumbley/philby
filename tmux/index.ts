@@ -8,8 +8,6 @@ import { createConnection } from 'node:net';
 import { root, framesRoot, runtimeDir, runtimeSocket, shortHash, markUsed, paths, validateFrameId } from '../src/store.js';
 import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
 import { running } from '../src/ipc.js';
-import { installKittyNavigation } from './kitty.js';
-import { withTmuxPassthrough } from './kitty-route.js';
 
 export { root, framesRoot, runtimeDir };
 type BrowserName = 'chrome' | 'firefox';
@@ -50,7 +48,8 @@ function launch(action:string,...args:string[]) {
     writeFileSync(environmentFile,JSON.stringify(env),{flag:'wx',mode:0o600});
     environmentFiles.set(owned,environmentFile);
   }
-  return [process.execPath,'--disable-warning=ExperimentalWarning',launcher,environmentFile,action,...args].map(quote).join(' ');
+  const command=owned ? [panesBin,action,environmentFile,...args] : [process.execPath,'--disable-warning=ExperimentalWarning',launcher,environmentFile,action,...args];
+  return command.map(quote).join(' ');
 }
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function installControls() {
@@ -81,7 +80,7 @@ async function attach(id:string) {
     if(process.env.TMUX?.split(',')[0]===tmux(['display-message','-p','#{socket_path}']).stdout.trim()) return;
     if(process.platform==='darwin' && process.env.KITTY_WINDOW_ID) {
       if(!process.stdout.isTTY) throw Error('Kitty navigation requires terminal output; stdout is redirected');
-      await withTmuxPassthrough(depth=>installKittyNavigation(process.stdin,process.stdout,depth));
+      execFileSync(panesBin,['kitty-install'],{stdio:'inherit'});
     }
     const pane=process.env.TMUX_PANE;
     const restore=process.env.TMUX && pane ? nameOuterWindow(pane) : undefined;

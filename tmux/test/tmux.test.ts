@@ -103,9 +103,9 @@ test('configured panes use their frame environment and return only when the fram
     assert.deepEqual(await panes('two'),other);
     await tmux('send-keys','-t','philby:two','still here','Enter');
     await until(async()=>(await screenOf('philby:two')).includes('Received: still here'));
-    await make('cleanup');
+    await make('stop');
     assert.equal(existsSync(snapshots),false);
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 test('interactive Make shows philby in the enclosing tmux window until detach',async()=>{
   const outerSocket=`${socket}-outer`;
@@ -121,7 +121,7 @@ test('interactive Make shows philby in the enclosing tmux window until detach',a
     await tmux('detach-client','-s','philby');
     await until(async()=>(await name()).trim()==='outer-shell');
   } finally {
-    await make('cleanup').catch(()=>{});
+    await make('stop').catch(()=>{});
     spawnSync('tmux',['-L',outerSocket,'kill-server']);
     spawnSync('tmux',['-L',socket,'kill-server']);
     rmSync(directory,{recursive:true,force:true});
@@ -148,7 +148,7 @@ test('bare Make starts one selector without creating a frame and creates the fir
     assert.deepEqual(frameNames(),['alpha']);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
     await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha');
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 test('the selector reopens the saved frame and quit closes both frames after confirmation',async()=>{
   let terminal:ReturnType<typeof spawn>|undefined;
@@ -196,7 +196,7 @@ test('the selector reopens the saved frame and quit closes both frames after con
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'worker','.state','durable.sqlite')),true);
   } finally {
-    await make('cleanup').catch(()=>{});
+    await make('stop').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
     terminal?.stdin?.end();
     terminal?.kill();
@@ -219,7 +219,7 @@ test('a crashed frame reopens and a retried input is delivered once',async()=>{
     assert.equal(messages.length,1);
     assert.equal(messages[0].model[0].content,input.content);
     assert.match(JSON.stringify(entries),/Received: line one/);
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 test('shared edit opens each document once per frame and preserves unsaved Neovim buffers',async()=>{
   const file="Annual Review '$(shell echo expanded)'.md";
@@ -278,7 +278,7 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     await tmux('send-keys','-t',first.pane,'Enter');
     await until(async()=>(await screen(first.pane)).includes('author draft original unsaved'));
   } finally {
-    await make('cleanup').catch(()=>{});
+    await make('stop').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
     rmSync(directory,{recursive:true,force:true});
   }
@@ -303,7 +303,7 @@ test('pane logging at spawn controls the tmux pipe and the log file',async()=>{
     const logged=JSON.parse(await start('1'));
     assert.equal((await tmux('display-message','-p','-t',logged.pane,'#{pane_pipe}')).trim(),'1');
     await until(async()=>readFileSync(logged.log,'utf8').includes('probe-output'));
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 test('frame panes keep operator focus, isolate duplicate names, and retain terminal output across reruns and close',async()=>{
   const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
@@ -403,7 +403,7 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     assert.throws(()=>process.kill(otherReader,0),{code:'ESRCH'});
     assert.match(log(other.log),/FIRST-review/);
   } finally {
-    await make('cleanup').catch(()=>{});
+    await make('stop').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
     terminal?.stdin?.end();
     terminal?.kill();
@@ -504,7 +504,7 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     assert.equal(await running('neighbor'),undefined);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'neighbor','.state','durable.sqlite')),true);
   } finally {
-    await make('cleanup').catch(()=>{});
+    await make('stop').catch(()=>{});
     spawnSync('tmux',['-L',socket,'kill-server']);
     terminal?.stdin?.end();
     terminal?.kill();
@@ -561,7 +561,7 @@ test('native model shortlist toggles all models, cancels locally and preserves s
     assert.deepEqual(after.slice(0,before.length),before);
     assert.equal(after.filter((entry:any)=>entry.kind==='pi.user').length,2);
     assert.doesNotMatch(JSON.stringify(after.filter((entry:any)=>entry.kind==='pi.user')),/\/model/);
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
 test('removed commands are absent and rejected while ordinary input remains available',async()=>{
@@ -580,7 +580,7 @@ test('removed commands are absent and rejected while ordinary input remains avai
     assert.doesNotMatch(JSON.stringify(await request('quiet',{op:'capture'})),/blocked input|blocked report|blocked steer/);
     await until(async()=> /^quiet\s+test\s+ready/m.test(await screen()));
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'quiet','.state','app.sqlite')),false);
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
 test('/new clears the old conversation from the terminal',async()=>{
@@ -597,7 +597,7 @@ test('/new clears the old conversation from the terminal',async()=>{
     });
     await command('after fresh context');
     await until(async()=> (await screen()).includes('Received: after fresh context'));
-  } finally {await make('cleanup').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
 test('transcription pane is unique to its frame and flushes on pane and frame close',async()=>{

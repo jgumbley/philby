@@ -39,7 +39,7 @@ async function main() {
   for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
   if(command==='new') return openSelector();
   if(command==='open') return destination?openFrame(validateFrameId(destination)):openSelector();
-  if(command==='cleanup') return cleanup();
+  if(command==='stop') return cleanup();
   if(command==='quit') {
     if(await confirm('Quit all Philby frames?')) await cleanup();
     else console.log('Quit cancelled.');

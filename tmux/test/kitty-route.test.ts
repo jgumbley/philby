@@ -4,7 +4,26 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { withTmuxPassthrough } from '../kitty-route.js';
+import { fileURLToPath } from 'node:url';
+
+const panesBin=fileURLToPath(new URL('../../../target/release/panes',import.meta.url));
+async function withTmuxPassthrough<T>(run:(depth:number)=>Promise<T>,env:NodeJS.ProcessEnv={}):Promise<T> {
+  const child=spawn(panesBin,['kitty-passthrough',process.execPath,'-e',
+    'console.log(process.env.PHILBY_TMUX_DEPTH);process.stdin.once("data",data=>process.exit(Number(String(data))))'],{env:{...process.env,TMUX:'',TMUX_PANE:'',...env}});
+  let error='';
+  child.stderr.on('data',chunk=>{error+=chunk;});
+  const exited=new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
+  const depth=await Promise.race([
+    new Promise<number>(resolve=>child.stdout.once('data',chunk=>resolve(Number(String(chunk).trim())))),
+    exited.then(()=>{throw Error(error);})
+  ]);
+  let value:T;
+  try {value=await run(depth);}
+  catch(failure) {child.stdin.end('1');await exited;throw failure;}
+  child.stdin.end('0');
+  if(await exited!==0) throw Error(error);
+  return value;
+}
 
 function terminalCommand(command:string[]):[string,string[]] {
   if(process.platform==='darwin') return ['/bin/sh',['-c','cat | exec script -qF /dev/null "$@"','philby-route-test',...command]];

@@ -1,10 +1,10 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
-.DEFAULT_GOAL := run
+.DEFAULT_GOAL := start
 include platform.mk
 include shared/graphwiki/clipboard.mk
 export id PHILBY_DETACHED
-.PHONY: run window build config-lint lint units test acceptance digest ingest quit cleanup clean rust-lint rust-test rust-build
+.PHONY: start window build config-lint lint units test acceptance digest ingest quit stop clean rust-lint rust-test rust-build
 define success
 	@exec >&2; \
 	printf '\033[32m\n'; \
@@ -52,10 +52,10 @@ login: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
 frame-config-lint: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
-run: build
+start: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js open
 	$(success)
-window quit cleanup: build
+window quit stop: build
 	@node --disable-warning=ExperimentalWarning dist/src/cli.js $@
 	$(success)
 lint: node_modules/

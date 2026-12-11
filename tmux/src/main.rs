@@ -3,9 +3,11 @@ mod confirm;
 mod history;
 mod ipc_cli;
 mod kitty;
+mod kitty_route;
 mod pane_run;
 mod select;
 mod subagent;
+mod terminal;
 mod tmux;
 
 use std::{
@@ -83,10 +85,33 @@ fn run_subagent(refs: &[&str]) -> Result<bool, String> {
     Ok(true)
 }
 
+fn run_terminal(refs: &[&str]) -> Result<bool, String> {
+    let result = match refs {
+        ["pane-run", path, id, name, target, source, channel] => pane_run::launch(
+            path,
+            pane_run::Recipe {
+                id,
+                name,
+                target,
+                source,
+            },
+            channel,
+        ),
+        ["kitty-install"] => kitty::install(),
+        ["kitty-install", depth] => depth
+            .parse()
+            .map_err(|_| "Invalid tmux passthrough depth".to_string())
+            .and_then(kitty::install_at_depth),
+        ["kitty-passthrough", args @ ..] => kitty_route::run_command(args),
+        _ => return Ok(false),
+    };
+    result.map(|()| true)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    if run_tmux(&refs)? || run_ipc(&refs)? || run_subagent(&refs)? {
+    if run_tmux(&refs)? || run_ipc(&refs)? || run_subagent(&refs)? || run_terminal(&refs)? {
         return Ok(());
     }
     match refs.as_slice() {

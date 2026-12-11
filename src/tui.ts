@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
-import { TuiMainScreen, ProcessTerminal, Editor, Markdown, Text, Container, Loader, matchesKey, type MarkdownTheme } from '@earendil-works/pi-tui';
+import { TuiMainScreen, ProcessTerminal, Editor, Markdown, Text, Container, Loader, matchesKey, type Component, type MarkdownTheme } from '@earendil-works/pi-tui';
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
 import { modelScope } from './models.js';
@@ -7,6 +8,28 @@ import { Frame, ctx, paneCommands, type PaneCommand } from './frame.js';
 import { confirm } from '../tmux/confirm-close.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
+const toolIcons:Record<string,string>={bash:'⚡',read:'📖',write:'✍️',edit:'✏️',show_image:'🖼️'};
+const imageCache=new Map<string,string[]>();
+function wrapTmux(seq:string,layers:number):string {
+  let out=seq;
+  for(let i=0;i<layers;i++) out=`\x1bPtmux;${out.replaceAll('\x1b','\x1b\x1b')}\x1b\\`;
+  return out;
+}
+function kittyImage(path:string):Component {
+  let lines=imageCache.get(path);
+  if(!lines) {
+    const layers=!process.env.TMUX ? 0 : process.env.PHILBY_TMUX_SOCKET ? 2 : 1;
+    if(layers>0) execFileSync('tmux',['set','-p','allow-passthrough','on'],{stdio:'ignore'});
+    const raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',maxBuffer:50*1024*1024});
+    const rendered=layers>0 ? raw.replace(/\x1b_G[\s\S]*?\x1b\\/g,m=>wrapTmux(m,layers)) : raw;
+    const rawLines=rendered.split('\n');
+    const fg=rawLines[0]?.match(/\x1b\[38[:;][0-9:;]+m/)?.[0] ?? '';
+    lines=fg ? rawLines.map((l,i)=>i>0 && l ? fg+l : l) : rawLines;
+    imageCache.set(path,lines);
+  }
+  return {render:()=>lines,invalidate:()=>{}};
+}
+const toolIcon=(name:string)=>toolIcons[name] || '🔧';
 const accent=(s:string)=>`\x1b[36m${s}\x1b[39m`;
 const selectTheme={selectedPrefix:accent,selectedText:accent,description:dim,scrollInfo:dim,noMatch:dim};
 const theme:MarkdownTheme={heading:accent,link:accent,linkUrl:dim,code:accent,codeBlock:plain,codeBlockBorder:dim,quote:dim,quoteBorder:dim,hr:dim,listBullet:dim,bold:s=>`\x1b[1m${s}\x1b[22m`,italic:plain,strikethrough:plain,underline:plain};
@@ -43,14 +66,20 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       for(const m of e.model || []) {
       if(m.role==='system') continue;
       if(m.role==='toolResult') {
+        if(m.toolName==='show_image' && !m.isError) {
+          const path=(m.details as {path?:string} | undefined)?.path;
+          if(path) history.addChild(kittyImage(path));
+          if(!expanded) continue;
+        }
+        if(!expanded && !m.isError) continue;
         const output=textContent(m.content);
-        history.addChild(new Text(dim(`${m.isError?'!':'›'} ${m.toolName} ${expanded ? output : output.split('\n').slice(0,2).join('\n').slice(0,220)}`),0,0));
+        history.addChild(new Text(dim(`${m.isError?'⚠️':toolIcon(m.toolName)} ${expanded ? output : output.split('\n').slice(0,2).join('\n').slice(0,220)}`),0,0));
       } else {
         const text=textContent(m.content);
         if(m.role==='assistant') for(const warning of assistantWarnings(m)) history.addChild(new Text('! '+warning,0,0));
         if(e.kind==='philby.command') {if(text) history.addChild(new Text(dim(`› ${text}`),0,0));}
         else if(text) history.addChild(new Markdown(m.role==='user'?`**you**  ${text}`:text,0,1,theme));
-        if(m.role==='assistant') for(const c of m.content) if(c.type==='toolCall') history.addChild(new Text(dim(`› ${c.name} ${expanded ? JSON.stringify(c.arguments) : ''}`),0,0));
+        if(m.role==='assistant' && expanded) for(const c of m.content) if(c.type==='toolCall') history.addChild(new Text(dim(`${toolIcon(c.name)} ${JSON.stringify(c.arguments)}`),0,0));
       }
     }
     }
@@ -66,7 +95,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     } else if(loader) {loader.stop();loader=undefined;activity.clear();}
     const partial=textContent(live?.generation?.message?.content);
     if(partial) history.addChild(new Markdown(partial,0,1,theme));
-    for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`› ${tool.name} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
+    for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`${toolIcon(tool.name)} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
     info.setText(panel || dim(`/transcribe · /lg · /wiki · /model · /new · /stop · /close · /quit`));

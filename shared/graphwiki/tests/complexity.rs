@@ -33,6 +33,12 @@ fn violations(space: &FuncSpace, path: &Path, failures: &mut Vec<String>) {
     }
 }
 
+fn migrated_sources(root: &Path) -> Vec<PathBuf> {
+    ["pane_run.rs", "kitty.rs", "kitty_route.rs", "terminal.rs"]
+        .map(|file| root.join("../../tmux/src").join(file))
+        .to_vec()
+}
+
 fn analyze(path: &Path, code: Vec<u8>) -> FuncSpace {
     let parser = RustParser::new(code, path, None);
     metrics(&parser, path).expect("Rust source must produce function metrics")
@@ -44,6 +50,7 @@ fn rust_sources_contain_no_code_comments() {
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     rust_files(&root.join("tests"), &mut files);
+    files.extend(migrated_sources(root));
     for path in files {
         let space = analyze(&path, fs::read(&path).unwrap());
         assert_eq!(
@@ -61,6 +68,7 @@ fn all_rust_functions_have_cyclomatic_complexity_at_most_five() {
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     rust_files(&root.join("tests"), &mut files);
+    files.extend(migrated_sources(root));
     files.sort();
     assert!(!files.is_empty());
     let mut failures = Vec::new();
