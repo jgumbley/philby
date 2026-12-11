@@ -19,12 +19,7 @@ pub fn short_hash(value: &str, length: usize) -> String {
 }
 
 pub fn current_uid() -> u32 {
-    fs::metadata("/proc/self")
-        .map(|m| {
-            use std::os::unix::fs::MetadataExt;
-            m.uid()
-        })
-        .unwrap_or(0)
+    unsafe { libc::getuid() }
 }
 
 pub fn frame_socket(frames_root: &Path, id: &str) -> PathBuf {
