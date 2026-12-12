@@ -6,7 +6,7 @@ include $(ROOT)/platform.mk
 endif
 listen-record:
 ifeq ($(PHILBY_PLATFORM),Linux)
-	@exec "$(ROOT)/dist/vosk/bin/python" "$(ROOT)/shared/transcribe/record.py"
+	@exec "$(ROOT)/dist/transcribe-py/bin/python" "$(ROOT)/shared/transcribe/record.py"
 else
 	@exec "$(ROOT)/dist/transcribe"
 endif

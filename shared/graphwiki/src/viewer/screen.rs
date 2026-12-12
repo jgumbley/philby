@@ -40,6 +40,42 @@ const NAV: [(&str, char); 3] = [("w Wiki", 'w'), ("j Journal", 'j'), ("b Back", 
 const SEPARATOR: &str = "  ";
 const READING_WIDTH: u16 = 66;
 
+const TITLE: Color = Color::Rgb {
+    r: 147,
+    g: 184,
+    b: 168,
+};
+const SUBHEADING: Color = Color::Rgb {
+    r: 184,
+    g: 174,
+    b: 148,
+};
+const CODE: Color = Color::Rgb {
+    r: 204,
+    g: 168,
+    b: 130,
+};
+const MUTED: Color = Color::Rgb {
+    r: 132,
+    g: 138,
+    b: 146,
+};
+const LINK: Color = Color::Rgb {
+    r: 126,
+    g: 182,
+    b: 194,
+};
+const SELECTED_FG: Color = Color::Rgb {
+    r: 214,
+    g: 232,
+    b: 232,
+};
+const SELECTED_BG: Color = Color::Rgb {
+    r: 46,
+    g: 64,
+    b: 74,
+};
+
 #[derive(Default)]
 pub struct Viewport {
     left: u16,
@@ -122,7 +158,7 @@ fn footer(output: &mut impl Write, view: &Viewport, text: &str) -> io::Result<()
         output,
         style::SetAttribute(Attribute::Reset),
         cursor::MoveTo(view.left, view.height.saturating_sub(1)),
-        style::SetForegroundColor(Color::DarkGrey),
+        style::SetForegroundColor(MUTED),
         style::Print(clipped(text, view.width)),
         style::ResetColor,
         terminal::EndSynchronizedUpdate
@@ -163,13 +199,14 @@ fn print_run(
     selected: Option<usize>,
 ) -> io::Result<()> {
     let cell = &run[0];
-    let (color, attrs) = appearance(cell, selected);
+    let look = appearance(cell, selected);
     queue!(
         output,
         style::SetAttribute(Attribute::Reset),
-        style::SetForegroundColor(color)
+        style::SetForegroundColor(look.fg),
+        style::SetBackgroundColor(look.bg)
     )?;
-    for attr in attrs {
+    for attr in look.attrs {
         queue!(output, style::SetAttribute(*attr))?;
     }
     let text: String = run.iter().map(|cell| cell.text).collect();
@@ -181,23 +218,44 @@ fn print_run(
     }
 }
 
-type Look = (Color, &'static [Attribute]);
+struct Look {
+    fg: Color,
+    bg: Color,
+    attrs: &'static [Attribute],
+}
 
 fn appearance(cell: &Cell, selected: Option<usize>) -> Look {
     match cell.link {
-        Some(link) if Some(link) == selected => (
-            Color::DarkCyan,
-            &[Attribute::Underlined, Attribute::Reverse],
-        ),
-        Some(_) => (Color::DarkCyan, &[Attribute::Underlined]),
-        None => (color(cell.style), attributes(cell.style)),
+        Some(link) if Some(link) == selected => Look {
+            fg: SELECTED_FG,
+            bg: SELECTED_BG,
+            attrs: &[Attribute::Underlined],
+        },
+        Some(_) => Look {
+            fg: LINK,
+            bg: Color::Reset,
+            attrs: &[Attribute::Underlined],
+        },
+        None => Look {
+            fg: color(cell.style),
+            bg: Color::Reset,
+            attrs: attributes(cell.style),
+        },
     }
 }
 
 fn color(style: Style) -> Color {
     match style {
-        Style::Title | Style::Heading1 | Style::Code => Color::DarkCyan,
-        Style::Key | Style::Marker | Style::Quote => Color::DarkGrey,
+        Style::Code => CODE,
+        Style::Key | Style::Marker | Style::Quote => MUTED,
+        _ => heading_color(style),
+    }
+}
+
+fn heading_color(style: Style) -> Color {
+    match style {
+        Style::Title | Style::Heading1 => TITLE,
+        Style::Heading2 | Style::Heading3 => SUBHEADING,
         _ => Color::Reset,
     }
 }

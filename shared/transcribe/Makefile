@@ -19,24 +19,31 @@ test: build
 	@python3 test/preview.py
 
 else ifeq ($(PHILBY_PLATFORM),Linux)
-DIST := ../../dist
-MODEL := vosk-model-en-us-0.22-lgraph
+DIST := $(abspath ../../dist)
+PY := $(DIST)/transcribe-py
+MODEL := sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+MODELS := https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
 .PHONY: build test
 build:
 	@command -v arecord >/dev/null || { echo 'Install alsa-utils for microphone capture.' >&2; exit 1; }
 	@mkdir -p "$(DIST)"
-	@flock "$(DIST)/vosk.lock" $(MAKE) --no-print-directory "$(DIST)/vosk/.ready" "$(DIST)/$(MODEL)/am/final.mdl"
+	@flock "$(DIST)/transcribe.lock" $(MAKE) --no-print-directory "$(PY)/.ready" "$(DIST)/$(MODEL)/tokens.txt" "$(DIST)/silero_vad.onnx"
 
-$(DIST)/vosk/.ready: Makefile
-	@python3 -m venv "$(DIST)/vosk"
-	@"$(DIST)/vosk/bin/pip" install 'vosk==0.3.45'
+$(PY)/.ready: Makefile
+	@python3 -m venv "$(PY)"
+	@"$(PY)/bin/python" -m pip install 'sherpa-onnx==2.0.4' numpy
 	@touch "$@"
 
-$(DIST)/$(MODEL)/am/final.mdl:
-	@work=$$(mktemp -d "$(DIST)/vosk-model.XXXXXX"); trap 'rm -rf "$$work"' EXIT; \
-	curl -fL "https://alphacephei.com/vosk/models/$(MODEL).zip" -o "$$work/model.zip"; \
-	unzip -q "$$work/model.zip" -d "$$work"; test -s "$$work/$(MODEL)/am/final.mdl"; \
+$(DIST)/$(MODEL)/tokens.txt:
+	@work=$$(mktemp -d "$(DIST)/parakeet.XXXXXX"); trap 'rm -rf "$$work"' EXIT; \
+	curl -fsSL "$(MODELS)/$(MODEL).tar.bz2" | tar -xj -C "$$work"; \
+	for file in tokens.txt {encoder,decoder,joiner}.int8.onnx; do test -s "$$work/$(MODEL)/$$file"; done; \
 	mv -T "$$work/$(MODEL)" "$(DIST)/$(MODEL)"
+
+$(DIST)/silero_vad.onnx:
+	@work=$$(mktemp -d "$(DIST)/silero.XXXXXX"); trap 'rm -rf "$$work"' EXIT; \
+	curl -fsSL "$(MODELS)/silero_vad.onnx" -o "$$work/silero_vad.onnx"; \
+	test -s "$$work/silero_vad.onnx"; mv -T "$$work/silero_vad.onnx" "$@"
 
 test:
 	@python3 -B test/linux.py
