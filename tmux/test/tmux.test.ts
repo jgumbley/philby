@@ -620,13 +620,13 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
-  const start=async()=>JSON.parse(await command('-C',shared,'transcribe','id=scribe'));
+  const start=async()=>JSON.parse(await command('-C',shared,'listen','id=scribe'));
   try {
     await agent('open');
     const first=await start();
     await until(async()=>existsSync(file));
     assert.deepEqual([first.started,(await start()).started],[true,false]);
-    await command('-C',shared,'pane-stop','PANE=transcribe','id=scribe');
+    await command('-C',shared,'pane-stop','PANE=listen','id=scribe');
     assert.equal(readFileSync(file,'utf8'),'ready\nfinal\n');
     assert.deepEqual(await paneList(),[]);
     const second=await start();
@@ -641,7 +641,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   }
 });
 
-test('/transcribe, /lg and /wiki start panes from the TUI and record them for the agent',async()=>{
+test('/listen, /git and /wiki start panes from the TUI and record them for the agent',async()=>{
   const sandbox=mkdtempSync(join(tmpdir(),'philby-cmd-panes-'));
   const fixtureRoot=join(sandbox,'root'),shared=join(fixtureRoot,'shared'),dist=join(fixtureRoot,'dist');
   const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
@@ -664,11 +664,11 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(shared,'panes','Makefile'),[
     `ROOT := ${fixtureRoot}`,
-    '.PHONY: transcribe-record lg-view wiki-pane-view',
-    'transcribe-record:',
+    '.PHONY: listen-record git-view wiki-pane-view',
+    'listen-record:',
     '\t@exec "$(ROOT)/dist/transcribe"',
-    'lg-view:',
-    '\t@echo ready >> lg.txt; read -r stop',
+    'git-view:',
+    '\t@echo ready >> git.txt; read -r stop',
     'wiki-pane-view:',
     '\t@echo ready >> wiki.txt; read -r stop',
     '',
@@ -678,9 +678,9 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
     await agent('open');
     await until(async()=>{
       const text=await screen();
-      return text.includes('/transcribe') && text.includes('/lg') && text.includes('/wiki');
+      return text.includes('/listen') && text.includes('/git') && text.includes('/wiki');
     });
-    for(const name of ['transcribe','lg','wiki']) {
+    for(const name of ['listen','git','wiki']) {
       await tmux('send-keys','-t','philby:scribe','C-u',`/${name} extra`,'Enter');
       await until(async()=>(await screen()).includes(`/${name} takes no arguments; got: extra`));
     }
@@ -691,23 +691,23 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
     const panes=paneList;
     const paneBy=(name:string)=>panes().then(list=>list.find(item=>item.name===name)!);
 
-    await tmux('send-keys','-t','philby:scribe','C-u','/transcribe','Enter');
+    await tmux('send-keys','-t','philby:scribe','C-u','/listen','Enter');
     await until(async()=>existsSync(file));
-    const transcribe=await paneBy('transcribe');
-    assert.equal(transcribe.target,'transcribe-record');
-    assert.ok(transcribe.log);
+    const listen=await paneBy('listen');
+    assert.equal(listen.target,'listen-record');
+    assert.ok(listen.log);
     await until(async()=>{
       const text=await screen();
-      return text.includes(`Started transcribe in pane ${transcribe.pane}.`) && text.includes('User ran /transcribe.');
+      return text.includes(`Started listen in pane ${listen.pane}.`) && text.includes('User ran /listen.');
     });
 
-    await tmux('send-keys','-t','philby:scribe','/lg','Enter');
-    await until(async()=>existsSync(join(frameDir,'lg.txt')));
-    const lg=await paneBy('lg');
-    assert.equal(lg.target,'lg-view');
-    assert.equal(lg.log,null);
-    assert.equal(existsSync(join(frameDir,'panes','lg','out.log')),false);
-    await until(async()=>(await screen()).includes(`Started lg in pane ${lg.pane}.`));
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>existsSync(join(frameDir,'git.txt')));
+    const git=await paneBy('git');
+    assert.equal(git.target,'git-view');
+    assert.equal(git.log,null);
+    assert.equal(existsSync(join(frameDir,'panes','git','out.log')),false);
+    await until(async()=>(await screen()).includes(`Started git in pane ${git.pane}.`));
 
     await tmux('send-keys','-t','philby:scribe','/wiki','Enter');
     await until(async()=>existsSync(join(frameDir,'wiki.txt')));
@@ -719,24 +719,24 @@ test('/transcribe, /lg and /wiki start panes from the TUI and record them for th
 
     assert.doesNotMatch(await screen(),/Received:/);
 
-    for(const [name,pane] of [['transcribe',transcribe],['lg',lg],['wiki',wiki]] as const) {
+    for(const [name,pane] of [['listen',listen],['git',git],['wiki',wiki]] as const) {
       await tmux('send-keys','-t','philby:scribe',`/${name}`,'Enter');
       await until(async()=>(await screen()).includes(`${name} already running in pane ${pane.pane}.`));
     }
     assert.equal((await panes()).length,3);
-    assert.equal(JSON.parse(await command('-C',shared,'lg','id=scribe')).started,false);
+    assert.equal(JSON.parse(await command('-C',shared,'git','id=scribe')).started,false);
     assert.equal(JSON.parse(await command('-C',shared,'wiki-pane','id=scribe')).started,false);
 
     await tmux('send-keys','-t','philby:scribe','summarise the meeting','Enter');
     await until(async()=>(await screen()).includes('Received: summarise the meeting'));
     const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
-    assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/transcribe\. Pane transcribe/);
-    assert.match(history,/User ran \/lg\. Pane lg/);
+    assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/listen\. Pane listen/);
+    assert.match(history,/User ran \/git\. Pane git/);
     assert.match(history,/User ran \/wiki\. Pane wiki/);
-    assert.match(history,/Pane transcribe .* is already running/);
-    assert.match(history,/Pane lg .* is already running/);
+    assert.match(history,/Pane listen .* is already running/);
+    assert.match(history,/Pane git .* is already running/);
     assert.match(history,/Pane wiki .* is already running/);
-    assert.ok(history.includes(transcribe.log!));
+    assert.ok(history.includes(listen.log!));
 
     await tmux('send-keys','-t','philby:scribe','/close','Enter');
     await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\n');

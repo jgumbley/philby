@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use std::{
-    env, fs,
+    env,
+    fs::{self, File, OpenOptions},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -16,52 +17,193 @@ use crate::{
 
 const GUARD_PROMPT: &str = "You are a coding subagent in a Philby frame. Never use git or lg in any way (no git status, diff, add, commit, push, checkout, branch, worktree, or lg). Only the user uses git and commits.";
 const BLOCK_SCRIPT: &str = "#!/bin/sh\necho 'subagent: git and lg are disabled' >&2\nexit 126\n";
+const REVIEWER_TOOLS: &str = "read,grep,find,ls";
 
-fn read_prompt_input() -> Result<Option<String>, String> {
-    if let Some(path) = non_empty_env("PROMPT_FILE") {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubagentRole {
+    Worker,
+    Reviewer,
+}
+
+impl SubagentRole {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "worker" => Ok(Self::Worker),
+            "reviewer" => Ok(Self::Reviewer),
+            other => Err(format!(
+                "Invalid ROLE={other}; supply ROLE=worker or ROLE=reviewer"
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Worker => "worker",
+            Self::Reviewer => "reviewer",
+        }
+    }
+}
+
+struct SubagentSpec {
+    role: SubagentRole,
+    outcome: Option<String>,
+    verify: Option<String>,
+    criteria: Option<String>,
+    scope: Option<String>,
+    model: Option<String>,
+    initial_prompt: Option<String>,
+    session: PathBuf,
+    report: PathBuf,
+}
+
+fn read_text_or_file(file_var: &str, text_var: &str) -> Result<Option<String>, String> {
+    if let Some(path) = non_empty_env(file_var) {
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         return Ok(Some(text));
     }
-    Ok(non_empty_env("PROMPT"))
+    Ok(non_empty_env(text_var))
 }
 
 fn subagent_dir(frame_dir: &Path, name: &str) -> PathBuf {
     frame_dir.join("panes").join(name)
 }
 
-fn write_optional(path: &Path, value: Option<String>) -> Result<(), String> {
-    if let Some(text) = value {
-        fs::write(path, text).map_err(|e| e.to_string())?;
+fn sync_optional(path: &Path, value: Option<String>) -> Result<(), String> {
+    match value {
+        Some(text) => fs::write(path, text).map_err(|e| e.to_string()),
+        None => {
+            if path.exists() {
+                fs::remove_file(path).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn trimmed(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn worker_guards(
+    role: SubagentRole,
+    outcome: Option<String>,
+    verify: Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let outcome = trimmed(outcome);
+    let verify = trimmed(verify);
+    if role == SubagentRole::Worker && outcome.is_none() && verify.is_none() {
+        return Err(
+            "Supply OUTCOME=<text> or VERIFY=<command> for ROLE=worker subagent-start".into(),
+        );
+    }
+    Ok((outcome, verify))
+}
+
+fn write_subagent_config(dir: &Path, role: SubagentRole) -> Result<(), String> {
+    let (outcome, verify) = worker_guards(role, non_empty_env("OUTCOME"), non_empty_env("VERIFY"))?;
+    let criteria = read_text_or_file("CRITERIA_FILE", "CRITERIA")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("role"), role.as_str()).map_err(|e| e.to_string())?;
+    sync_optional(&dir.join("outcome"), outcome)?;
+    sync_optional(&dir.join("verify"), verify)?;
+    sync_optional(&dir.join("criteria"), criteria)?;
+    sync_optional(&dir.join("scope"), non_empty_env("SCOPE"))?;
+    sync_optional(
+        &dir.join("model"),
+        non_empty_env("MODEL").or_else(|| non_empty_env("SUBAGENT_MODEL")),
+    )?;
+    sync_optional(
+        &dir.join("initial-prompt.txt"),
+        read_text_or_file("PROMPT_FILE", "PROMPT")?,
+    )
+}
+
+fn is_subagent(pane: &Value) -> bool {
+    pane["source"] == "shared"
+        && pane["name"]
+            .as_str()
+            .is_some_and(|name| pane["target"] == format!("subagent-{name}"))
+}
+
+fn read_role(dir: &Path, name: &str) -> Result<SubagentRole, String> {
+    let raw = read_trimmed(&dir.join("role"))
+        .ok_or_else(|| format!("Missing subagent role for {name}"))?;
+    SubagentRole::parse(&raw)
+}
+
+fn prepare_config(
+    dir: &Path,
+    name: &str,
+    role: SubagentRole,
+    panes: &[Value],
+) -> Result<(), String> {
+    let Some(pane) = panes.iter().find(|pane| pane["name"] == name) else {
+        return write_subagent_config(dir, role);
+    };
+    if !is_subagent(pane) {
+        return Err(format!("Pane {name} is not a subagent"));
+    }
+    let existing = read_role(dir, name)?;
+    if existing != role {
+        return Err(format!(
+            "Subagent {name} already exists with ROLE={}",
+            existing.as_str()
+        ));
     }
     Ok(())
+}
+
+fn acquire_start_lock(dir: &Path, name: &str) -> Result<File, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".start.lock"))
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|_| format!("Subagent {name} start already in progress"))?;
+    Ok(file)
 }
 
 pub fn run_subagent_start(dest: Option<&str>) -> Result<(), String> {
     let id = resolve_frame_id(dest, "subagent-start")?;
     let name =
         validate_frame_id(&non_empty_env("PANE").ok_or("Supply PANE=<name> for subagent-start")?)?;
+    let role_raw =
+        non_empty_env("ROLE").ok_or("Supply ROLE=worker or ROLE=reviewer for subagent-start")?;
+    let role = SubagentRole::parse(&role_raw)?;
     let (_, frames) = root_and_frames();
     let dir = subagent_dir(&frames.join(&id), &name);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    write_optional(
-        &dir.join("model"),
-        non_empty_env("MODEL").or_else(|| non_empty_env("SUBAGENT_MODEL")),
-    )?;
-    write_optional(&dir.join("initial-prompt.txt"), read_prompt_input()?)?;
+    let _lock = acquire_start_lock(&dir, &name)?;
+    let socket = frame_socket(&frames, &id);
+    prepare_config(&dir, &name, role, &fetch_panes(&socket)?)?;
     let op = json!({
         "op": "pane-start",
         "name": name,
         "source": "shared",
         "target": format!("subagent-{name}"),
     });
-    let pane = ipc_request(&frame_socket(&frames, &id), &op)?;
+    let pane = ipc_request(&socket, &op)?;
     let pane_id = pane.get("pane").and_then(Value::as_str).unwrap_or("");
     let started = pane
         .get("started")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let session = dir.join("session.jsonl").to_string_lossy().into_owned();
-    print_json(&json!({ "name": name, "pane": pane_id, "started": started, "session": session }))
+    let mut receipt = json!({
+        "name": name,
+        "role": role.as_str(),
+        "pane": pane_id,
+        "started": started,
+        "session": session,
+    });
+    if role == SubagentRole::Worker {
+        receipt["report"] = Value::String(dir.join("report.md").to_string_lossy().into_owned());
+    }
+    print_json(&receipt)
 }
 
 fn install_block_bin(dir: &Path) -> Result<PathBuf, String> {
@@ -76,10 +218,7 @@ fn install_block_bin(dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
-    fs::read_to_string(path)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    trimmed(fs::read_to_string(path).ok())
 }
 
 fn take_initial_prompt(dir: &Path) -> Option<String> {
@@ -89,40 +228,161 @@ fn take_initial_prompt(dir: &Path) -> Option<String> {
     Some(text)
 }
 
+fn build_system_prompt(spec: &SubagentSpec) -> String {
+    let mut parts = vec![GUARD_PROMPT.to_string()];
+    match spec.role {
+        SubagentRole::Worker => {
+            parts.push(
+                "Role: worker. Execute only the defined scope, escalate blockers or unapproved decisions instead of guessing, and use native read/edit/write tools for file changes. State one-line intent immediately before calling edit or write. Use terse verification output unless diagnosing a failure.".into(),
+            );
+            if let Some(text) = &spec.outcome {
+                parts.push(format!("Required outcome: {text}"));
+            }
+            if let Some(cmd) = &spec.verify {
+                parts.push(format!("Required verification command: {cmd}"));
+            }
+            parts.push(format!(
+                "Write your final concise report (changed path:line pointers and verification pass/fail verdict) to {}.",
+                spec.report.display()
+            ));
+        }
+        SubagentRole::Reviewer => {
+            parts.push(
+                "Role: reviewer (read-only). Inspect the target code without modifying files and return concise findings with path:line pointers and a clear pass/fail verdict.".into(),
+            );
+            if let Some(text) = &spec.criteria {
+                parts.push(format!("Review criteria:\n{text}"));
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn build_pi_args(spec: &SubagentSpec, system_prompt: &str) -> Vec<String> {
+    let mut args = vec![
+        "--session".into(),
+        spec.session.to_string_lossy().into_owned(),
+    ];
+    if let Some(model) = &spec.model {
+        args.push("--model".into());
+        args.push(model.clone());
+    }
+    if spec.role == SubagentRole::Reviewer {
+        args.push("--tools".into());
+        args.push(REVIEWER_TOOLS.into());
+    }
+    args.push("--append-system-prompt".into());
+    args.push(system_prompt.into());
+    if let Some(prompt) = &spec.initial_prompt {
+        args.push(prompt.clone());
+    }
+    args
+}
+
+fn configure_notify_env(
+    cmd: &mut Command,
+    name: &str,
+    spec: &SubagentSpec,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    let (root, frames) = root_and_frames();
+    let frame_id = cwd.file_name()?.to_str()?;
+    let ext = root.join("shared").join("subagent-notify.mjs");
+    if !ext.is_file() {
+        return None;
+    }
+    cmd.env("PHILBY_NOTIFY_SOCKET", frame_socket(&frames, frame_id));
+    cmd.env("PHILBY_SUBAGENT_NAME", name);
+    cmd.env("PHILBY_SUBAGENT_ROLE", spec.role.as_str());
+    cmd.env("PHILBY_SUBAGENT_SESSION", &spec.session);
+    if spec.role == SubagentRole::Worker {
+        cmd.env("PHILBY_SUBAGENT_REPORT", &spec.report);
+    }
+    if let Some(scope) = &spec.scope {
+        cmd.env("PHILBY_SUBAGENT_SCOPE", scope);
+    }
+    if let Some(verify) = &spec.verify {
+        cmd.env("PHILBY_SUBAGENT_VERIFY", verify);
+    }
+    Some(ext)
+}
+
 pub fn run_subagent_exec(name: &str) -> Result<(), String> {
     let valid = validate_frame_id(name)?;
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let dir = subagent_dir(&cwd, &valid);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let role = read_role(&dir, &valid)?;
+    let (outcome, verify) = worker_guards(
+        role,
+        fs::read_to_string(dir.join("outcome")).ok(),
+        fs::read_to_string(dir.join("verify")).ok(),
+    )?;
+    let spec = SubagentSpec {
+        role,
+        outcome,
+        verify,
+        criteria: read_trimmed(&dir.join("criteria")),
+        scope: read_trimmed(&dir.join("scope")),
+        model: read_trimmed(&dir.join("model")).or_else(|| non_empty_env("SUBAGENT_MODEL")),
+        initial_prompt: take_initial_prompt(&dir),
+        session: dir.join("session.jsonl"),
+        report: dir.join("report.md"),
+    };
     let bin_dir = install_block_bin(&dir)?;
     let existing_path = env::var("PATH").unwrap_or_default();
     let guarded_path = format!("{}:{existing_path}", bin_dir.display());
-    let session = dir.join("session.jsonl");
+    let system_prompt = build_system_prompt(&spec);
+    let mut args = build_pi_args(&spec, &system_prompt);
     let mut cmd = Command::new("pi");
     cmd.env("PATH", guarded_path);
-    cmd.args(["--session", &session.to_string_lossy()]);
-    if let Some(model) =
-        read_trimmed(&dir.join("model")).or_else(|| non_empty_env("SUBAGENT_MODEL"))
-    {
-        cmd.args(["--model", &model]);
+    if let Some(ext) = configure_notify_env(&mut cmd, &valid, &spec, &cwd) {
+        args.splice(0..0, ["-e".into(), ext.to_string_lossy().into_owned()]);
+    } else if spec.scope.is_some() {
+        return Err("Cannot enforce SCOPE without shared/subagent-notify.mjs".into());
     }
-    cmd.args(["--append-system-prompt", GUARD_PROMPT]);
-    if let Some(prompt) = take_initial_prompt(&dir) {
-        cmd.arg(prompt);
-    }
+    cmd.args(args);
     let err = cmd.exec();
     Err(format!("Failed to exec pi: {err}"))
 }
 
+fn find_subagent<'a>(panes: &'a [Value], selector: &str) -> Result<&'a Value, String> {
+    panes
+        .iter()
+        .find(|pane| {
+            pane.get("name").and_then(Value::as_str) == Some(selector)
+                || pane.get("pane").and_then(Value::as_str) == Some(selector)
+        })
+        .filter(|pane| is_subagent(pane))
+        .ok_or_else(|| format!("Subagent pane not found: {selector}"))
+}
+
 fn find_pane_id(panes: &[Value], selector: &str) -> Result<String, String> {
-    let found = panes.iter().find(|pane| {
-        pane.get("name").and_then(Value::as_str) == Some(selector)
-            || pane.get("pane").and_then(Value::as_str) == Some(selector)
-    });
-    found
-        .and_then(|p| p.get("pane").and_then(Value::as_str))
+    find_subagent(panes, selector)?
+        .get("pane")
+        .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| format!("Subagent pane not found: {selector}"))
+}
+
+fn find_pane_name(panes: &[Value], selector: &str) -> Result<String, String> {
+    find_subagent(panes, selector)?
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("Subagent pane not found: {selector}"))
+}
+
+pub fn run_subagent_stop(dest: Option<&str>) -> Result<(), String> {
+    let id = resolve_frame_id(dest, "subagent-stop")?;
+    let selector = non_empty_env("PANE").ok_or("Supply PANE=<name> for subagent-stop")?;
+    let (_, frames) = root_and_frames();
+    let socket = frame_socket(&frames, &id);
+    let panes = fetch_panes(&socket)?;
+    let name = find_pane_name(&panes, &selector)?;
+    let _lock = acquire_start_lock(&subagent_dir(&frames.join(&id), &name), &name)?;
+    let value = ipc_request(&socket, &json!({ "op": "pane-stop", "name": name }))?;
+    print_json(&value)
 }
 
 pub fn run_subagent_send(dest: Option<&str>) -> Result<(), String> {
@@ -136,7 +396,113 @@ pub fn run_subagent_send(dest: Option<&str>) -> Result<(), String> {
         send_key(&server, &root, &pane_id, &key)?;
         return print_json(&json!({ "name": selector, "pane": pane_id, "key": key }));
     }
-    let text = read_prompt_input()?.ok_or("Supply PROMPT, PROMPT_FILE, or KEY")?;
+    let text =
+        read_text_or_file("PROMPT_FILE", "PROMPT")?.ok_or("Supply PROMPT, PROMPT_FILE, or KEY")?;
     send_text(&server, &root, &pane_id, &text)?;
     print_json(&json!({ "name": selector, "pane": pane_id, "sent": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_spec(role: SubagentRole) -> SubagentSpec {
+        SubagentSpec {
+            role,
+            outcome: None,
+            verify: None,
+            criteria: None,
+            scope: None,
+            model: Some("gpt-6.3".into()),
+            initial_prompt: Some("review src/".into()),
+            session: PathBuf::from("/tmp/session.jsonl"),
+            report: PathBuf::from("/frame/panes/s1/report.md"),
+        }
+    }
+
+    #[test]
+    fn parses_worker_and_reviewer_roles_only() {
+        assert_eq!(SubagentRole::parse("worker").unwrap(), SubagentRole::Worker);
+        assert_eq!(
+            SubagentRole::parse("reviewer").unwrap(),
+            SubagentRole::Reviewer
+        );
+        assert!(SubagentRole::parse("other").is_err());
+    }
+
+    #[test]
+    fn worker_requires_outcome_or_verify() {
+        let worker = SubagentRole::Worker;
+        assert!(worker_guards(worker, None, None).is_err());
+        assert!(worker_guards(worker, Some(" \n".into()), Some("\t".into())).is_err());
+        assert_eq!(
+            worker_guards(worker, Some(" done ".into()), None).unwrap(),
+            (Some("done".into()), None)
+        );
+        assert_eq!(
+            worker_guards(worker, Some(" ".into()), Some(" cargo test\n".into())).unwrap(),
+            (None, Some("cargo test".into()))
+        );
+        assert!(worker_guards(SubagentRole::Reviewer, None, None).is_ok());
+    }
+
+    fn subagent_pane() -> Value {
+        json!({"name":"demo", "pane":"%7", "source":"shared", "target":"subagent-demo"})
+    }
+
+    #[test]
+    fn existing_subagent_preserves_config_and_rejects_role_changes() {
+        let dir = env::temp_dir().join(format!("philby-subagent-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("role"), "worker").unwrap();
+        fs::write(dir.join("outcome"), "original").unwrap();
+        let panes = [subagent_pane()];
+        assert!(prepare_config(&dir, "demo", SubagentRole::Reviewer, &panes).is_err());
+        prepare_config(&dir, "demo", SubagentRole::Worker, &panes).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("role")).unwrap(), "worker");
+        assert_eq!(fs::read_to_string(dir.join("outcome")).unwrap(), "original");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn send_requires_matching_subagent_by_name_or_id() {
+        for selector in ["demo", "%7"] {
+            assert_eq!(find_pane_id(&[subagent_pane()], selector).unwrap(), "%7");
+            for (key, value) in [
+                ("source", "frame"),
+                ("target", "subagent-other"),
+                ("target", "monitor"),
+            ] {
+                let mut pane = subagent_pane();
+                pane[key] = json!(value);
+                assert!(find_pane_id(&[pane], selector).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn reviewer_args_restrict_tools_to_read_only() {
+        let args = build_pi_args(&test_spec(SubagentRole::Reviewer), "prompt");
+        assert!(args.windows(2).any(|w| w == ["--tools", REVIEWER_TOOLS]));
+    }
+
+    #[test]
+    fn worker_prompt_includes_outcome_verify_and_report_path() {
+        let mut spec = test_spec(SubagentRole::Worker);
+        spec.outcome = Some("Add role guard".into());
+        spec.verify = Some("cargo test".into());
+        let prompt = build_system_prompt(&spec);
+        assert!(prompt.contains("Required outcome: Add role guard"));
+        assert!(prompt.contains("Required verification command: cargo test"));
+        assert!(prompt.contains("/frame/panes/s1/report.md"));
+    }
+
+    #[test]
+    fn reviewer_prompt_includes_criteria() {
+        let mut spec = test_spec(SubagentRole::Reviewer);
+        spec.criteria = Some("Check complexity and error handling".into());
+        let prompt = build_system_prompt(&spec);
+        assert!(prompt.contains("Role: reviewer (read-only)"));
+        assert!(prompt.contains("Check complexity and error handling"));
+    }
 }

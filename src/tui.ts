@@ -1,33 +1,53 @@
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { paths } from './store.js';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { TuiMainScreen, ProcessTerminal, Editor, Markdown, Text, Container, Loader, matchesKey, type Component, type MarkdownTheme } from '@earendil-works/pi-tui';
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
 import { modelScope } from './models.js';
-import { Frame, ctx, paneCommands, type PaneCommand } from './frame.js';
+import { Frame, ctx, frameImage, paneCommands, type PaneCommand } from './frame.js';
 import { confirm } from '../tmux/confirm-close.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
 const toolIcons:Record<string,string>={bash:'⚡',read:'📖',write:'✍️',edit:'✏️',show_image:'🖼️'};
-const imageCache=new Map<string,string[]>();
-function wrapTmux(seq:string,layers:number):string {
-  let out=seq;
-  for(let i=0;i<layers;i++) out=`\x1bPtmux;${out.replaceAll('\x1b','\x1b\x1b')}\x1b\\`;
-  return out;
-}
-function kittyImage(path:string):Component {
-  let lines=imageCache.get(path);
-  if(!lines) {
-    const layers=!process.env.TMUX ? 0 : process.env.PHILBY_TMUX_SOCKET ? 2 : 1;
-    if(layers>0) execFileSync('tmux',['set','-p','allow-passthrough','on'],{stdio:'ignore'});
-    const raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',maxBuffer:50*1024*1024});
-    const rendered=layers>0 ? raw.replace(/\x1b_G[\s\S]*?\x1b\\/g,m=>wrapTmux(m,layers)) : raw;
-    const rawLines=rendered.split('\n');
-    const fg=rawLines[0]?.match(/\x1b\[38[:;][0-9:;]+m/)?.[0] ?? '';
-    lines=fg ? rawLines.map((l,i)=>i>0 && l ? fg+l : l) : rawLines;
-    imageCache.set(path,lines);
+const imageCache=new Map<string,{key:string;lines:string[]}>();
+const panesBin=fileURLToPath(new URL('../../target/release/panes',import.meta.url));
+const transmit=String.raw`
+  const data=require('node:fs').readFileSync(0,'utf8');
+  process.stdout.write(data.replace(/\x1b_G[\s\S]*?\x1b\\/g,seq=>{
+    for(let i=0;i<Number(process.env.PHILBY_TMUX_DEPTH);i++) seq='\x1bPtmux;'+seq.replaceAll('\x1b','\x1b\x1b')+'\x1b\\';
+    return seq;
+  }));`;
+function imageLines(path:string) {
+  let raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:50*1024*1024});
+  if(process.env.TMUX) {
+    const graphics=/\x1b_G[\s\S]*?\x1b\\/g;
+    const input=raw.match(graphics)?.join('');
+    if(!input) throw Error('No Kitty graphics data');
+    execFileSync(panesBin,['kitty-passthrough',process.execPath,'-e',transmit],{input,stdio:['pipe','inherit','pipe']});
+    raw=raw.replace(graphics,'');
   }
-  return {render:()=>lines,invalidate:()=>{}};
+  const lines=raw.split('\n');
+  const fg=lines[0]?.match(/\x1b\[38[:;][0-9:;]+m/)?.[0];
+  return fg ? lines.map((line,i)=>i>0 && line ? fg+line : line) : lines;
+}
+export function kittyImage(directory:string,path:string):Component {
+  return {invalidate:()=>{},render(width){
+    try {
+      const {filePath,mtimeMs,size}=frameImage(directory,path);
+      const key=JSON.stringify([mtimeMs,size,width,process.env.TMUX]);
+      const cached=imageCache.get(filePath);
+      if(cached?.key===key) return cached.lines;
+      const lines=imageLines(filePath);
+      imageCache.delete(filePath);
+      if(imageCache.size>=8) imageCache.delete(imageCache.keys().next().value!);
+      imageCache.set(filePath,{key,lines});
+      return lines;
+    } catch {
+      return new Text(dim(`Image unavailable: ${path}`),0,0).render(width);
+    }
+  }};
 }
 const toolIcon=(name:string)=>toolIcons[name] || '🔧';
 const accent=(s:string)=>`\x1b[36m${s}\x1b[39m`;
@@ -68,7 +88,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       if(m.role==='toolResult') {
         if(m.toolName==='show_image' && !m.isError) {
           const path=(m.details as {path?:string} | undefined)?.path;
-          if(path) history.addChild(kittyImage(path));
+          if(path) history.addChild(kittyImage(paths(frame.id).tools,path));
           if(!expanded) continue;
         }
         if(!expanded && !m.isError) continue;
@@ -98,7 +118,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`${toolIcon(tool.name)} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
-    info.setText(panel || dim(`/transcribe · /lg · /wiki · /model · /new · /stop · /close · /quit`));
+    info.setText(panel || dim(`/listen · /git · /wiki · /model · /new · /stop · /close · /quit`));
     tui.requestRender();
   };
   state.start(async call=>{

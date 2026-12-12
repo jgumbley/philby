@@ -1,10 +1,10 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))../Makefile
 
-.PHONY: transcribe-record wiki-pane-view lg-view btop-view
-ifeq ($(MAKECMDGOALS),transcribe-record)
+.PHONY: listen-record wiki-pane-view git-view btop-view
+ifeq ($(MAKECMDGOALS),listen-record)
 include $(ROOT)/platform.mk
 endif
-transcribe-record:
+listen-record:
 ifeq ($(PHILBY_PLATFORM),Linux)
 	@exec "$(ROOT)/dist/vosk/bin/python" "$(ROOT)/shared/transcribe/record.py"
 else
@@ -12,7 +12,7 @@ else
 endif
 wiki-pane-view:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/graphwiki/Makefile" $@
-lg-view:
+git-view:
 	@test -e .git || { echo 'This frame has no Git repository' >&2; exit 1; }
 	@exec lazygit
 btop-view:

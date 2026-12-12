@@ -12,7 +12,7 @@ test('shared interactive pane recipes disable logging at spawn',t=>{
   mkdirSync(join(root,'shared'));
   writeFileSync(join(root,'shared','Makefile'),'pane-start:\n\t@echo "$(PANE) $(TARGET) $(PANE_SOURCE) $(PANE_LOG)"\n');
   const makefile=fileURLToPath(new URL('../../../shared/Makefile',import.meta.url));
-  for(const [target,expected] of [['lg','lg lg-view'],['btop','btop btop-view'],['wiki-pane','wiki wiki-pane-view']]) {
+  for(const [target,expected] of [['git','git git-view'],['btop','btop btop-view'],['wiki-pane','wiki wiki-pane-view']]) {
     const output=execFileSync('make',['--no-print-directory','-f',makefile,`ROOT=${root}`,'PANE_LOG=1',target],{cwd:root,encoding:'utf8'});
     assert.equal(output.trim(),expected+' shared 0');
   }

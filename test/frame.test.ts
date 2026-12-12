@@ -363,7 +363,75 @@ async function providerRequest(context:TranscriptContext) {
   const tools=payload.tools.map(tool=>tool.function.name).sort();
   return {system,tools};
 }
-test('model-only frames receive the shared Makefile and four native tools while building a local target',async()=>{
+const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+test('show_image returns the image and canonical display path',async()=>{
+  const path='pixel.PNG';
+  const f=fixture([fauxAssistantMessage([fauxToolCall('show_image',{path})],{stopReason:'toolUse'}),fauxAssistantMessage('done')]);
+  cpSync(join(directory,'shared','frame'),paths('image-valid').tools,{recursive:true});
+  const p=await Frame.open('image-valid',f.models,model);
+  try {
+    const file=join(paths(p.id).tools,path);
+    writeFileSync(file,pixel,'base64');
+    await (await p.conversation.submit({type:'input',content:'display'},ctx)).wait(ctx);
+    const result=(await p.conversation.context(ctx)).messages.find(m=>m.role==='toolResult');
+    assert.ok(result && !result.isError);
+    assert.deepEqual(result.details,{path:fs.realpathSync(file)});
+    assert.deepEqual(result.content,[{type:'text',text:`Displayed ${path}`},{type:'image',data:pixel,mimeType:'image/png'}]);
+  }finally{await p.close();}
+});
+test('show_image rejects escapes, unsupported extensions, directories and oversized files',async()=>{
+  const outside=join(directory,'frames','outside.png');
+  const invalid=[outside,'../outside.png','link.png','pixel.txt','dir.png','large.png'];
+  const calls=invalid.map(path=>fauxToolCall('show_image',{path}));
+  const f=fixture([fauxAssistantMessage(calls,{stopReason:'toolUse'}),fauxAssistantMessage('done')]);
+  cpSync(join(directory,'shared','frame'),paths('image-invalid').tools,{recursive:true});
+  const p=await Frame.open('image-invalid',f.models,model);
+  try {
+    const {tools}=paths(p.id);
+    writeFileSync(outside,pixel,'base64');
+    fs.symlinkSync(outside,join(tools,'link.png'));
+    writeFileSync(join(tools,'pixel.txt'),pixel,'base64');
+    mkdirSync(join(tools,'dir.png'));
+    writeFileSync(join(tools,'large.png'),'');
+    fs.truncateSync(join(tools,'large.png'),10*1024*1024+1);
+    await (await p.conversation.submit({type:'input',content:'display'},ctx)).wait(ctx);
+    const results=(await p.conversation.context(ctx)).messages.filter(m=>m.role==='toolResult');
+    assert.equal(results.length,invalid.length);
+    for(const result of results) assert.ok(result.isError);
+  }finally{await p.close();}
+});
+test('show_image refreshes on resize or replacement and falls back for missing files, Kitty or tmux failures',async()=>{
+  const {kittyImage}=await import('../src/tui.js');
+  const dir=mkdtempSync(join(directory,'render-'));
+  const file=join(dir,'pixel.png');
+  const image=kittyImage(dir,file);
+  const {PATH,TMUX}=process.env;
+  try {
+    process.env.PATH=dir;
+    delete process.env.TMUX;
+    writeFileSync(file,pixel,'base64');
+    assert.match(image.render(80).join(''),/Image unavailable/);
+    const kitty=join(dir,'kitty');
+    writeFileSync(kitty,'#!/bin/sh\necho first',{mode:0o755});
+    assert.equal(image.render(80)[0],'first');
+    writeFileSync(kitty,'#!/bin/sh\necho resized');
+    assert.equal(image.render(80)[0],'first');
+    assert.equal(image.render(40)[0],'resized');
+    writeFileSync(kitty,'#!/bin/sh\necho replaced');
+    fs.appendFileSync(file,'x');
+    assert.equal(image.render(40)[0],'replaced');
+    process.env.TMUX=`${dir}/missing,0,0`;
+    writeFileSync(kitty,"#!/bin/sh\nprintf '\\033_Gdata\\033\\\\'\n");
+    assert.match(image.render(40).join(''),/Image unavailable/);
+    delete process.env.TMUX;
+    rmSync(file);
+    assert.match(image.render(40).join(''),/Image unavailable/);
+  }finally{
+    if(PATH===undefined) delete process.env.PATH;else process.env.PATH=PATH;
+    if(TMUX!==undefined) process.env.TMUX=TMUX;
+  }
+});
+test('model-only frames receive the shared Makefile and five native tools while building a local target',async()=>{
   const requests:Awaited<ReturnType<typeof providerRequest>>[]=[];
   const makefile='verify-local:\n\t@echo verified > result\n';
   const f=fixture([
@@ -388,10 +456,10 @@ test('model-only frames receive the shared Makefile and four native tools while 
     assert.equal(result.status,'done',JSON.stringify(result));
     assert.equal(readFileSync(join(tools,'result'),'utf8'),'verified\n');
     for(const request of requests) {
-      assert.deepEqual(request.tools,['bash','edit','read','write']);
+      assert.deepEqual(request.tools,['bash','edit','read','show_image','write']);
       assert.ok(request.system.includes(guidance));
       assert.ok(request.system.includes(sharedMakefile.trim()));
-      assert.match(request.system,/^transcribe:$/m);
+      assert.match(request.system,/^listen:$/m);
       assert.doesNotMatch(request.system,/^(help|ask|reason|twitter):/m);
     }
   }finally{await p.close();}
@@ -839,7 +907,7 @@ test('new session waits for in-flight input and admits later input into fresh co
     assert.equal((await p.harness.inspect(ctx)).tasks.length,0);
   }finally{release();t.mock.restoreAll();await p.close();}
 });
-test('transcribe surfaces build failure without writing to the conversation and command writes reach the model',async()=>{
+test('listen surfaces build failure without writing to the conversation and command writes reach the model',async()=>{
   const transcribeDir=join(directory,'shared','transcribe');
   mkdirSync(transcribeDir,{recursive:true});
   writeFileSync(join(transcribeDir,'Makefile'),'build:\n\t@echo "transcribe build failed" >&2; exit 1\n');
@@ -852,17 +920,17 @@ test('transcribe surfaces build failure without writing to the conversation and 
       return fauxAssistantMessage('noted');
     }
   ]);
-  const p=await Frame.open('transcribe-awareness',f.models,model);
+  const p=await Frame.open('listen-awareness',f.models,model);
   try {
-    await assert.rejects(p.operation({op:'transcribe'}),/transcribe build failed/);
+    await assert.rejects(p.operation({op:'listen'}),/transcribe build failed/);
     assert.deepEqual(await p.operation({op:'capture'}),[]);
     await p.conversation.submit({
       type:'write',
-      entry:{kind:'philby.command',data:{command:'/transcribe',name:'transcribe',pane:'%9',log:'panes/transcribe/out.log',started:true},model:[{role:'user',content:'User ran /transcribe. Transcription started in pane transcribe (%9) (log: panes/transcribe/out.log).',timestamp:Date.now()}]}
+      entry:{kind:'philby.command',data:{command:'/listen',name:'listen',pane:'%9',log:'panes/listen/out.log',started:true},model:[{role:'user',content:'User ran /listen. Pane listen (%9) started (log: panes/listen/out.log).',timestamp:Date.now()}]}
     },ctx);
     assert.equal(f.faux.state.callCount,0);
     assert.equal((await (await p.conversation.submit({type:'input',content:'summarize the recording'},ctx)).wait(ctx)).status,'done');
-    assert.deepEqual(seen,[['User ran /transcribe. Transcription started in pane transcribe (%9) (log: panes/transcribe/out.log).','summarize the recording']]);
+    assert.deepEqual(seen,[['User ran /listen. Pane listen (%9) started (log: panes/listen/out.log).','summarize the recording']]);
   } finally {
     rmSync(transcribeDir,{recursive:true,force:true});
     await p.close();

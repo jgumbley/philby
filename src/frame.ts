@@ -5,8 +5,8 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { execFile } from 'node:child_process';
-import { extname, join, resolve } from 'node:path';
-import { readFileSync, rmSync, existsSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { readFileSync, realpathSync, statSync, rmSync, existsSync } from 'node:fs';
 import type { Server } from 'node:net';
 import { lock, prepare, paths, root, framesRoot } from './store.js';
 import { listen, type Command } from './ipc.js';
@@ -19,7 +19,7 @@ import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFr
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
 const sharedMakefilePath=join(root,'shared','Makefile');
-function buildTranscribe() {
+function buildListen() {
   return new Promise<void>((resolve,reject)=>{
     execFile('make',['--no-print-directory','-s','-C',join(root,'shared','transcribe'),'build'],{encoding:'utf8'},(error,stdout,stderr)=>{
       if(!error) {resolve();return;}
@@ -29,8 +29,8 @@ function buildTranscribe() {
   });
 }
 export const paneCommands={
-  transcribe:{name:'transcribe',target:'transcribe-record',logging:undefined,build:buildTranscribe},
-  lg:{name:'lg',target:'lg-view',logging:false},
+  listen:{name:'listen',target:'listen-record',logging:undefined,build:buildListen},
+  git:{name:'git',target:'git-view',logging:false},
   wiki:{name:'wiki',target:'wiki-pane-view',logging:false},
 } as const satisfies Record<string,{name:string;target:string;logging:boolean|undefined;build?:()=>Promise<void>}>;
 export type PaneCommand = keyof typeof paneCommands;
@@ -59,6 +59,22 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
     thinkingLevel:frameSettings.thinkingLevel ?? modelThinkingLevel(selected) ?? null,
     shellEnv:environment ?? frameEnvironment(directory,id,framesRoot)
   };
+}
+const imageTypes=new Map([['.png','image/png'],['.jpg','image/jpeg'],['.jpeg','image/jpeg'],['.gif','image/gif'],['.webp','image/webp']]);
+export function frameImage(directory:string,path:string) {
+  if(path.split(sep).includes('..')) throw Error('Image path must stay inside the frame');
+  const filePath=realpathSync(resolve(directory,path));
+  if(!filePath.startsWith(realpathSync(directory)+sep)) throw Error('Image path must stay inside the frame');
+  const mimeType=imageTypes.get(extname(filePath).toLowerCase());
+  if(!mimeType || !imageTypes.has(extname(path).toLowerCase())) throw Error('Unsupported image extension');
+  const {size,mtimeMs}=checkImageFile(filePath);
+  return {filePath,mimeType,size,mtimeMs};
+}
+function checkImageFile(path:string) {
+  const stat=statSync(path);
+  if(!stat.isFile()) throw Error('Expected a regular image file');
+  if(stat.size>10*1024*1024) throw Error('Image exceeds 10 MiB');
+  return stat;
 }
 export class Frame {
   models!: Models;
@@ -111,10 +127,7 @@ export class Frame {
         } as const,
         async execute(args) {
           const { path } = args as { path: string };
-          const filePath = resolve(dirs.tools, path);
-          if (!existsSync(filePath)) throw Error(`Image not found: ${filePath}`);
-          const ext = extname(filePath).toLowerCase();
-          const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'image/png';
+          const {filePath,mimeType}=frameImage(dirs.tools,path);
           return {
             output: [
               { type: 'text', text: `Displayed ${path}` },
@@ -185,8 +198,8 @@ export class Frame {
         await stopPane(this.id,c.name);
         return {stopped:true};
       }
-      case 'transcribe':
-      case 'lg':
+      case 'listen':
+      case 'git':
       case 'wiki': {
         const spec=paneCommands[c.op];
         if('build' in spec) await spec.build();

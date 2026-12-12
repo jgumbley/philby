@@ -19,7 +19,7 @@ test('a new frame owns an uncommitted local repository and preserves its ignore 
   assert.equal(git('for-each-ref'),'');
   assert.equal(git('remote'),'');
   assert.equal(git('ls-files'),'');
-  assert.equal(git('check-ignore','.state/durable.sqlite','panes/lg/out.log','.env','transcripts/call.txt','SCOPE.md','wiki/pages/index.md','Makefile'),'.state/durable.sqlite\npanes/lg/out.log\n.env\ntranscripts/call.txt');
+  assert.equal(git('check-ignore','.state/durable.sqlite','panes/git/out.log','.env','transcripts/call.txt','SCOPE.md','wiki/pages/index.md','Makefile'),'.state/durable.sqlite\npanes/git/out.log\n.env\ntranscripts/call.txt');
   writeFileSync(join(tools,'.gitignore'),'operator-rule\n');
   prepare('frame-git');
   assert.equal(readFileSync(join(tools,'.gitignore'),'utf8'),'operator-rule\n');

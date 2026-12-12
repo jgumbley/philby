@@ -227,7 +227,7 @@ pub fn close_process_pane(
         target,
         log,
     } = *proc_pane;
-    if source == "shared" && target == "transcribe-record" {
+    if source == "shared" && target == "listen-record" {
         let state = || -> Result<Option<String>, String> {
             let prefix = format!("{pane} ");
             Ok(pane_list(server, root, "#{pane_id} #{pane_dead}")?

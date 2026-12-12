@@ -55,17 +55,23 @@ edit:
 	@"$(ROOT)/target/release/panes" edit
 
 .PHONY: subagent-start subagent-send subagent-stop
-export MODEL KEY
+export MODEL KEY ROLE OUTCOME VERIFY CRITERIA CRITERIA_FILE SCOPE
 subagent-start subagent-send subagent-stop: override PANE := $(value PANE)
 subagent-start: override MODEL := $(value MODEL)
+subagent-start: override ROLE := $(value ROLE)
+subagent-start: override OUTCOME := $(value OUTCOME)
+subagent-start: override VERIFY := $(value VERIFY)
+subagent-start: override CRITERIA := $(value CRITERIA)
+subagent-start: override CRITERIA_FILE := $(value CRITERIA_FILE)
+subagent-start: override SCOPE := $(value SCOPE)
 subagent-send: override KEY := $(value KEY)
 subagent-start subagent-send subagent-stop: override MAKEOVERRIDES :=
 subagent-start subagent-send subagent-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@"$(ROOT)/target/release/panes" $@
 
-.PHONY: lg btop wiki-pane wiki-publish
-lg btop:
+.PHONY: git btop wiki-pane wiki-publish
+git btop:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=$@ TARGET=$@-view PANE_SOURCE=shared PANE_LOG=0
 wiki-pane:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared PANE_LOG=0
@@ -86,7 +92,7 @@ ocr:
 slides-generate:
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/slides/Makefile" generate
 
-.PHONY: transcribe
-transcribe:
+.PHONY: listen
+listen:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)/shared/transcribe" build
-	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/Makefile" pane-start PANE=transcribe TARGET=transcribe-record PANE_SOURCE=shared
+	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/Makefile" pane-start PANE=listen TARGET=listen-record PANE_SOURCE=shared

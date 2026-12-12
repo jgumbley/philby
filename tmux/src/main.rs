@@ -79,8 +79,8 @@ fn run_subagent(refs: &[&str]) -> Result<bool, String> {
         ["subagent-start", id] => subagent::run_subagent_start(Some(id))?,
         ["subagent-send"] => subagent::run_subagent_send(None)?,
         ["subagent-send", id] => subagent::run_subagent_send(Some(id))?,
-        ["subagent-stop"] => ipc_cli::run_pane_stop(None)?,
-        ["subagent-stop", id] => ipc_cli::run_pane_stop(Some(id))?,
+        ["subagent-stop"] => subagent::run_subagent_stop(None)?,
+        ["subagent-stop", id] => subagent::run_subagent_stop(Some(id))?,
         ["subagent-run", name] => subagent::run_subagent_exec(name)?,
         _ => return Ok(false),
     }

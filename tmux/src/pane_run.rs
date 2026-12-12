@@ -124,7 +124,7 @@ fn run_pane(recipe: Recipe<'_>, channel: &str, started: &mut bool) -> Result<(),
         pane,
         label,
         editor: file.is_some(),
-        recorder: source == "shared" && target == "transcribe-record",
+        recorder: source == "shared" && target == "listen-record",
     };
     managed.run(channel, started)
 }
@@ -359,7 +359,7 @@ mod tests {
             Some("hello.md")
         );
         assert_eq!(editor_document("frame", "edit-file-aGVsbG8ubWQ"), None);
-        assert_eq!(editor_document("shared", "lg-view"), None);
+        assert_eq!(editor_document("shared", "git-view"), None);
     }
 
     #[test]

@@ -50,7 +50,7 @@ test('renderHistory projects sessions, compactions, tool calls and clipped tool 
     for (const content of ['older-context', 'filler '.repeat(10000)]) {
       await p.conversation.submit({ type: 'write', entry: { kind: 'fixture', model: [{ role: 'user', content, timestamp: Date.now() }] } }, ctx);
     }
-    await p.conversation.submit({ type: 'write', entry: { kind: 'philby.command', data: { command: '/transcribe' }, model: [{ role: 'user', content: 'User ran /transcribe.', timestamp: Date.now() }] } }, ctx);
+    await p.conversation.submit({ type: 'write', entry: { kind: 'philby.command', data: { command: '/listen' }, model: [{ role: 'user', content: 'User ran /listen.', timestamp: Date.now() }] } }, ctx);
     const compactTask = await p.conversation.compact(undefined, ctx);
     await p.harness.waitForTask(compactTask, ctx);
     await p.operation({ op: 'new' });
@@ -61,7 +61,7 @@ test('renderHistory projects sessions, compactions, tool calls and clipped tool 
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} user\]\nfirst prompt/);
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} assistant\]\nChecking output\.\n> bash /);
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} tool:bash\] Z{400}… \(\+\d+ chars\)/);
-    assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/transcribe\./);
+    assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/listen\./);
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} compaction\]\n[\s\S]*Compacted summary of session one\./);
     assert.match(output, /^--- session 2 \(reset #\d+\) ---$/m);
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} user\]\nsecond prompt/);
