@@ -13,22 +13,26 @@ const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
 const toolIcons:Record<string,string>={bash:'⚡',read:'📖',write:'✍️',edit:'✏️',show_image:'🖼️'};
 const imageCache=new Map<string,{key:string;lines:string[]}>();
 const panesBin=fileURLToPath(new URL('../../target/release/panes',import.meta.url));
-const transmit=String.raw`
-  const data=require('node:fs').readFileSync(0,'utf8');
-  process.stdout.write(data.replace(/\x1b_G[\s\S]*?\x1b\\/g,seq=>{
-    for(let i=0;i<Number(process.env.PHILBY_TMUX_DEPTH);i++) seq='\x1bPtmux;'+seq.replaceAll('\x1b','\x1b\x1b')+'\x1b\\';
-    return seq;
-  }));`;
-function imageLines(path:string) {
-  let raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:50*1024*1024});
-  if(process.env.TMUX) {
-    const graphics=/\x1b_G[\s\S]*?\x1b\\/g;
-    const input=raw.match(graphics)?.join('');
-    if(!input) throw Error('No Kitty graphics data');
-    execFileSync(panesBin,['kitty-passthrough',process.execPath,'-e',transmit],{input,stdio:['pipe','inherit','pipe']});
-    raw=raw.replace(graphics,'');
+function tmuxDepth():number {
+  if(!process.env.TMUX) return 0;
+  try {
+    const out=execFileSync(panesBin,['kitty-passthrough',process.execPath,'-e','process.stdout.write(process.env.PHILBY_TMUX_DEPTH||"1")'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
+    return Number(out.trim()) || 1;
+  } catch {
+    return process.env.PHILBY_TMUX_SOCKET ? 2 : 1;
   }
-  const lines=raw.split('\n');
+}
+function wrapTmux(seq:string,layers:number):string {
+  let out=seq;
+  for(let i=0;i<layers;i++) out=`\x1bPtmux;${out.replaceAll('\x1b','\x1b\x1b')}\x1b\\`;
+  return out;
+}
+function imageLines(path:string) {
+  const layers=tmuxDepth();
+  if(layers>0) execFileSync('tmux',['set','-p','allow-passthrough','on'],{stdio:'ignore'});
+  const raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:50*1024*1024});
+  const rendered=layers>0 ? raw.replace(/\x1b_G[\s\S]*?\x1b\\/g,seq=>wrapTmux(seq,layers)) : raw;
+  const lines=rendered.split('\n');
   const fg=lines[0]?.match(/\x1b\[38[:;][0-9:;]+m/)?.[0];
   return fg ? lines.map((line,i)=>i>0 && line ? fg+line : line) : lines;
 }

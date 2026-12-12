@@ -1,10 +1,12 @@
 # Philby
 
-Philby runs persistent Pi agents in tmux. Close a frame and reopen it to continue where you left off.
+Philby is a working environment where you build tools as you work. You describe what you want in plain language. Pi uses the tools you already have and can write small programs to fill the gaps. You decide what to build and what to keep.
 
-Its intended as a general-purpose working environment. Work is organised into frames, each with a resettable conversation, the ability to search its own memory (durable logs, wiki and own working filesystem), scope, instructions and tools.
+Philby runs Pi in tmux and organises work into **frames**. Each frame is a persistent workspace with its own purpose, files, tools and conversation.
 
-Frames are encouraged to build small reusable tools for their responsibilities and expose them through Make. You decide what the frames are for and steer their work. Nothing is expected to be autonomous.
+For example, in a photography frame you might ask Pi to make a contact sheet from a folder of photos. Once you like the layout, Pi can save the steps as a script and give it a name in the frame’s Makefile. When the next batch arrives, you can run the command yourself or ask Pi to use it.
+
+Close a frame and reopen it to pick up where you left off. Use `/new` to start a fresh conversation in the same workspace. You can still run the tools you’ve built, consult your files and wiki, and search the conversation history for earlier decisions.
 
 ## First run
 

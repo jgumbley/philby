@@ -25,4 +25,10 @@ The shared Makefile is shown in the system prompt.
 
 Use the launch receipt to report that a pane opened or already exists. 
 
-Use pane-list to discover managed panes and their log paths when asked about state. 
+Use pane-list to discover managed panes and their log paths when asked about state.
+
+Use `ROLE=worker` with explicit `OUTCOME`/`VERIFY` to delegate scoped multi-file changes or noisy test loops; handle small single-file edits directly.
+
+Use `ROLE=reviewer` (read-only) with `CRITERIA` for independent diff or design review without modifying files.
+
+Read a subagent's `report.md` or `session.jsonl` when notified instead of redoing its work, and stop finished panes with `subagent-stop`.
