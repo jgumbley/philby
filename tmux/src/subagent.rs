@@ -15,7 +15,7 @@ use crate::{
     tmux::{frame_socket, send_key, send_text},
 };
 
-const GUARD_PROMPT: &str = "You are a coding subagent in a Philby frame. Never use git or lg in any way (no git status, diff, add, commit, push, checkout, branch, worktree, or lg). Only the user uses git and commits.";
+const GUARD_PROMPT: &str = "You are an autonomous coding subagent in a Philby frame. Act directly without waiting for user confirmation; complete your task and report your result. Never use git or lg in any way (no git status, diff, add, commit, push, checkout, branch, worktree, or lg). Only the user uses git and commits.";
 const BLOCK_SCRIPT: &str = "#!/bin/sh\necho 'subagent: git and lg are disabled' >&2\nexit 126\n";
 const REVIEWER_TOOLS: &str = "read,grep,find,ls";
 
@@ -258,6 +258,17 @@ fn build_system_prompt(spec: &SubagentSpec) -> String {
     parts.join("\n\n")
 }
 
+fn default_initial_prompt(role: SubagentRole) -> &'static str {
+    match role {
+        SubagentRole::Worker => {
+            "Execute the assigned task now, run the required verification, and write your final report."
+        }
+        SubagentRole::Reviewer => {
+            "Perform the review according to the review criteria now and return concise findings with path:line pointers and a pass/fail verdict."
+        }
+    }
+}
+
 fn build_pi_args(spec: &SubagentSpec, system_prompt: &str) -> Vec<String> {
     let mut args = vec![
         "--session".into(),
@@ -273,9 +284,11 @@ fn build_pi_args(spec: &SubagentSpec, system_prompt: &str) -> Vec<String> {
     }
     args.push("--append-system-prompt".into());
     args.push(system_prompt.into());
-    if let Some(prompt) = &spec.initial_prompt {
-        args.push(prompt.clone());
-    }
+    let prompt = spec
+        .initial_prompt
+        .as_deref()
+        .unwrap_or_else(|| default_initial_prompt(spec.role));
+    args.push(prompt.into());
     args
 }
 
@@ -504,5 +517,21 @@ mod tests {
         let prompt = build_system_prompt(&spec);
         assert!(prompt.contains("Role: reviewer (read-only)"));
         assert!(prompt.contains("Check complexity and error handling"));
+    }
+
+    #[test]
+    fn build_pi_args_always_includes_initial_prompt() {
+        for role in [SubagentRole::Worker, SubagentRole::Reviewer] {
+            let mut spec = test_spec(role);
+            spec.initial_prompt = None;
+            let args = build_pi_args(&spec, "sys");
+            assert_eq!(
+                args.last().map(String::as_str),
+                Some(default_initial_prompt(role))
+            );
+        }
+        let spec = test_spec(SubagentRole::Reviewer);
+        let args = build_pi_args(&spec, "sys");
+        assert_eq!(args.last().map(String::as_str), Some("review src/"));
     }
 }
