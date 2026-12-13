@@ -32,5 +32,6 @@ the wider context of what the operator is asking you to do.
 - Handle small single-file edits directly.
 - Use `ROLE=worker` with explicit `OUTCOME` and `VERIFY` to delegate scoped multi-file changes or noisy test loops.
 - Use `ROLE=reviewer` with `CRITERIA` for independent read-only review.
+- Prefer subscription models `google-ai-ultra/gemini-4-neon` or `openai/gpt-6.3-astra`; if guardrails kick in, switch to `openrouter/z-ai/glm-5.2`.
 - Read a subagent's `report.md` or `session.jsonl` when notified instead of redoing its work.
 - Stop finished panes with `subagent-stop`.

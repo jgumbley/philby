@@ -5,6 +5,7 @@ import { applyEnvironment, frameEnvironment } from './config.js';
 import { readFrameSettings, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
 import { loginProvider } from './login.js';
+import { validateModel } from './models.js';
 import { searchOpenRouter } from './search.js';
 import { recordSearch } from './search-record.js';
 import { Frame } from './frame.js';
@@ -35,6 +36,7 @@ async function cleanup(current?:Frame) {
 async function main() {
   const command=process.argv[2] || 'open';const destination=process.argv[3] || process.env.id;
   if(command==='config-lint') {console.log('Instance configuration valid.');return;}
+  if(command==='validate-model') {await validateModel(process.argv[3] || process.env.MODEL);return;}
   if(command==='login') return loginProvider({provider:process.argv[3] || process.env.PROVIDER,auth:process.env.AUTH});
   for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete process.env[key];
   if(command==='new') return openSelector();

@@ -36,7 +36,11 @@ impl Drop for Terminal {
     }
 }
 
-const NAV: [(&str, char); 3] = [("w Wiki", 'w'), ("j Journal", 'j'), ("b Back", 'b')];
+const NAV: [(&str, char); 3] = [
+    ("📚 w Wiki", 'w'),
+    ("📓 j Journal", 'j'),
+    ("🔙 b Back", 'b'),
+];
 const SEPARATOR: &str = "  ";
 const READING_WIDTH: u16 = 66;
 
@@ -147,9 +151,9 @@ fn body(
 pub fn menu(editable: bool) -> String {
     let nav = NAV.map(|(label, _)| label).join(SEPARATOR);
     if editable {
-        [nav.as_str(), "↑↓ select", "Enter open", "e edit", "q quit"].join(SEPARATOR)
+        [nav.as_str(), "↕ select", "⏎ open", "✏ e", "🚪 q"].join(SEPARATOR)
     } else {
-        [nav.as_str(), "↑↓ select", "Enter open", "q quit"].join(SEPARATOR)
+        [nav.as_str(), "↕ select", "⏎ open", "🚪 q"].join(SEPARATOR)
     }
 }
 
@@ -270,14 +274,20 @@ fn attributes(style: Style) -> &'static [Attribute] {
     }
 }
 
+fn display_width(text: &str) -> u16 {
+    text.chars()
+        .map(|c| UnicodeWidthChar::width(c).unwrap_or(0) as u16)
+        .sum()
+}
+
 pub fn nav_key(column: u16) -> Option<char> {
     let mut start = 0;
     for (label, key) in NAV {
-        let end = start + label.len() as u16;
+        let end = start + display_width(label);
         if (start..end).contains(&column) {
             return Some(key);
         }
-        start = end + SEPARATOR.len() as u16;
+        start = end + display_width(SEPARATOR);
     }
     None
 }

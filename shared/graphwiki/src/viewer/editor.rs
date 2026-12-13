@@ -17,6 +17,27 @@ pub struct FrameEditor {
     makefile: PathBuf,
 }
 
+fn named(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+fn action_page(page: &str) -> bool {
+    named(page) && !page.contains("..") && !page.ends_with('.')
+}
+
+fn action_target(page: &str, name: &str) -> Result<String> {
+    if !named(name) || name.starts_with('-') {
+        return Err("Supply a named Make target".into());
+    }
+    if !action_page(page) {
+        return Err("Action requires a simple page filename".into());
+    }
+    Ok(format!("wiki-action-{page}..{name}"))
+}
+
 impl FrameEditor {
     pub fn from_env() -> Option<Self> {
         let id = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty())?;
@@ -33,7 +54,17 @@ impl FrameEditor {
         let path = file.to_string_lossy();
         let pane = format!("wiki-edit-{}", short_hash(&path));
         let target = format!("wiki-edit-{}", encode_base64url(path.as_bytes()));
-        let output = self.start_pane(&pane, &target)?;
+        self.launch(&pane, &target)
+    }
+
+    pub fn action(&self, page: &Page, name: &str) -> Result<()> {
+        let target = action_target(&page.name, name)?;
+        let pane = format!("wiki-action-{}", short_hash(&target));
+        self.launch(&pane, &target)
+    }
+
+    fn launch(&self, pane: &str, target: &str) -> Result<()> {
+        let output = self.start_pane(pane, target)?;
         if !output.status.success() {
             return Err(launch_error(&output.stderr, output.status));
         }
@@ -56,7 +87,7 @@ impl FrameEditor {
             .env_remove("MFLAGS")
             .env_remove("MAKEOVERRIDES")
             .output()
-            .map_err(|error| format!("Could not launch editor: {error}"))
+            .map_err(|error| format!("Could not launch pane: {error}"))
     }
 }
 
@@ -82,7 +113,7 @@ fn launch_error(stderr: &[u8], status: std::process::ExitStatus) -> String {
         .lines()
         .find(|line| !line.trim().is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("Editor launch failed ({status})"))
+        .unwrap_or_else(|| format!("Pane launch failed ({status})"))
 }
 
 fn focus_pane(stdout: &str) {
@@ -276,6 +307,40 @@ mod tests {
         FrameEditor, Page,
     };
     use std::fs;
+
+    #[test]
+    fn actions_dispatch_frame_targets_with_page_context() {
+        let frame = tempfile::tempdir().unwrap();
+        let editor = FrameEditor {
+            frame: frame.path().to_owned(),
+            makefile: frame.path().join("launcher.mk"),
+        };
+        let panes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../panes/Makefile");
+        fs::write(
+            &editor.makefile,
+            format!(
+                "pane-start:\n\t@$(MAKE) -f '{}' \"$$TARGET\"\n",
+                panes.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            frame.path().join("Makefile"),
+            "moment-open another:\n\t@echo $@ $(PAGE) > result\n",
+        )
+        .unwrap();
+        let page = Page::parse("pages", "moment-bank-turn".into(), String::new()).unwrap();
+        for name in ["moment-open", "another"] {
+            editor.action(&page, name).unwrap();
+            assert_eq!(
+                fs::read_to_string(frame.path().join("result")).unwrap(),
+                format!("{name} moment-bank-turn\n")
+            );
+        }
+        for name in ["missing", "--eval", "a=b", "a b", "$(bad)", "../test", ""] {
+            assert!(editor.action(&page, name).is_err());
+        }
+    }
 
     #[test]
     fn editor_starts_a_wiki_edit_pane_with_the_encoded_markdown_path() {

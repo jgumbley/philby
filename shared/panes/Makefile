@@ -28,5 +28,11 @@ wiki-edit-%: EDIT_PATH = $*
 wiki-edit-%: edit-force
 	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/graphwiki/Makefile" wiki-edit
 
+wiki-action-%: export WIKI_ACTION = $*
+wiki-action-%: edit-force
+	@page="$${WIKI_ACTION%%..*}"; target="$${WIKI_ACTION#*..}"; \
+	[[ "$$WIKI_ACTION" == *..* && "$$page" =~ ^[a-zA-Z0-9_.-]+$$ && "$$target" =~ ^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$$ ]] || exit 1; \
+	exec $(MAKE) --no-print-directory -r -f Makefile -- "$$target" "PAGE=$$page"
+
 subagent-%: edit-force
 	@exec "$(ROOT)/target/release/panes" subagent-run "$*"

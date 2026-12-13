@@ -7,6 +7,7 @@ use crate::{graph::Graph, page::Page};
 pub enum Target {
     Page(String),
     Web(String),
+    Make(String),
     Missing(String),
 }
 
@@ -140,9 +141,10 @@ impl Document {
             .peekable();
         if backlinks.peek().is_some() {
             self.space(2);
-            self.styled("Linked from\n", Style::Heading2);
+            self.styled("🔗 Linked from\n", Style::Heading2);
         }
         for backlink in backlinks {
+            self.styled("📄 ", Style::Marker);
             self.linked(&display_title(backlink), Target::Page(backlink.key()));
             self.space(1);
         }
@@ -150,7 +152,12 @@ impl Document {
 
     pub fn catalogue(graph: &Graph, journals: bool, width: usize) -> Self {
         let mut document = Self::default();
-        document.styled(if journals { "Journal" } else { "Wiki" }, Style::Title);
+        let (title, icon) = if journals {
+            ("📓 Journal", "🗓 ")
+        } else {
+            ("📚 Wiki", "📄 ")
+        };
+        document.styled(title, Style::Title);
         document.space(2);
         let mut pages: Vec<_> = graph
             .pages
@@ -161,11 +168,12 @@ impl Document {
             pages.reverse();
         }
         for page in pages {
+            document.styled(icon, Style::Marker);
             document.linked(&display_title(page), Target::Page(page.key()));
             document.space(1);
         }
         if document.links.is_empty() {
-            document.styled("No published documents yet.", Style::Plain);
+            document.styled("📭 No published documents yet.", Style::Plain);
         }
         document.wrap(width)
     }
@@ -374,8 +382,18 @@ impl<'a> Markdown<'a> {
         }
     }
 
+    fn action_label(&mut self, tag: &TagEnd, mark: Mark) {
+        if *tag != TagEnd::Link {
+            return;
+        }
+        if let Some(Target::Make(name)) = mark.link.map(|i| &self.document.links[i]) {
+            self.document.append(&format!(" [⚡ make {name}]"), mark);
+        }
+    }
+
     fn end(&mut self, tag: TagEnd) {
-        self.marks.pop();
+        let mark = self.marks.pop().unwrap();
+        self.action_label(&tag, mark);
         if matches!(tag, TagEnd::List(_)) {
             self.lists.pop();
         }
@@ -435,6 +453,9 @@ fn heading(level: HeadingLevel) -> Style {
 }
 
 fn resolve(graph: &Graph, page: &Page, kind: LinkType, target: &str) -> Target {
+    if let Some(name) = target.strip_prefix("make:") {
+        return Target::Make(name.into());
+    }
     if target.starts_with("https://") || target.starts_with("http://") {
         return Target::Web(target.into());
     }
@@ -497,6 +518,25 @@ mod tests {
     }
 
     #[test]
+    fn action_links_show_the_actual_target_in_properties_and_body() {
+        let page = Page::parse(
+            "pages",
+            "scene".into(),
+            "launch:: [Play](make:moment-open)\n\n[Check](make:test)".into(),
+        )
+        .unwrap();
+        let doc = Document::article(&graph(), &page, 80);
+        assert_eq!(
+            doc.links,
+            [
+                Target::Make("moment-open".into()),
+                Target::Make("test".into())
+            ]
+        );
+        assert!(lines(&doc).contains(&"launch  Play [⚡ make moment-open]".into()));
+    }
+
+    #[test]
     fn targets_match_visible_labels() {
         let graph = graph();
         let doc = Document::article(&graph, &graph.pages["pages/score"], 80);
@@ -555,7 +595,7 @@ mod tests {
     #[test]
     fn catalogue_and_article_use_the_leading_heading_without_a_title_property() {
         let graph = graph();
-        assert!(lines(&Document::catalogue(&graph, false, 80)).contains(&"Office music".into()));
+        assert!(lines(&Document::catalogue(&graph, false, 80)).contains(&"📄 Office music".into()));
         let doc = Document::article(&graph, &graph.pages["pages/untitled"], 80);
         assert_eq!(lines(&doc), ["Office music", "", "1. First", "2. Second"]);
         assert!(doc.rows[0].iter().all(|c| c.style == Style::Title));

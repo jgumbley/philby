@@ -2,7 +2,7 @@ import { root, piAgentDir } from './config.js';
 import { InMemoryCredentialStore, fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type ScopedModel, type CreateModelRuntimeOptions } from '@earendil-works/pi-coding-agent';
 import type { Models } from '@earendil-works/pi-ai/models';
-import type { ModelReference } from './providers.js';
+import { modelReference, type ModelReference } from './providers.js';
 
 export async function availableModels(models:Models,reportError:(error:Error)=>void=error=>{throw error;}) {
   const signal=AbortSignal.timeout(10_000);
@@ -52,4 +52,18 @@ export async function models({env=process.env,...options}:CreateModelRuntimeOpti
     return {models,model:{provider:'test',modelId:'test'}};
   }
   return {models:await configuredModels(options),model:undefined};
+}
+export async function validateModel(reference:string|undefined,options:CreateModelRuntimeOptions & {env?:NodeJS.ProcessEnv}={}):Promise<ModelReference> {
+  const ref=modelReference(reference);
+  const {models:runtime}=await models({refreshOnCreate:false,...options});
+  if(runtime instanceof ModelRuntime) {
+    const {scopedModels}=await modelScope(runtime);
+    if(scopedModels.length) {
+      if(scopedModels.some(({model})=>model.provider===ref.provider && model.id===ref.modelId)) return ref;
+      throw Error(`Model unavailable or not enabled: ${ref.provider}/${ref.modelId}`);
+    }
+  }
+  const available=await availableModels(runtime);
+  if(available.some(model=>model.provider===ref.provider && model.id===ref.modelId)) return ref;
+  throw Error(`Model unavailable: ${ref.provider}/${ref.modelId}`);
 }

@@ -101,19 +101,39 @@ fn worker_guards(
     Ok((outcome, verify))
 }
 
+fn validate_model(root: &Path, model: &str) -> Result<(), String> {
+    let cli = root.join("dist").join("src").join("cli.js");
+    let output = Command::new("node")
+        .args(["--disable-warning=ExperimentalWarning"])
+        .arg(&cli)
+        .args(["validate-model", model])
+        .output()
+        .map_err(|e| format!("Failed to validate model {model}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() {
+        format!("Invalid subagent model: {model}")
+    } else {
+        stderr
+    })
+}
+
 fn write_subagent_config(dir: &Path, role: SubagentRole) -> Result<(), String> {
     let (outcome, verify) = worker_guards(role, non_empty_env("OUTCOME"), non_empty_env("VERIFY"))?;
     let criteria = read_text_or_file("CRITERIA_FILE", "CRITERIA")?;
+    let model = non_empty_env("MODEL").or_else(|| non_empty_env("SUBAGENT_MODEL"));
+    if let Some(m) = &model {
+        validate_model(&root_and_frames().0, m)?;
+    }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("role"), role.as_str()).map_err(|e| e.to_string())?;
     sync_optional(&dir.join("outcome"), outcome)?;
     sync_optional(&dir.join("verify"), verify)?;
     sync_optional(&dir.join("criteria"), criteria)?;
     sync_optional(&dir.join("scope"), non_empty_env("SCOPE"))?;
-    sync_optional(
-        &dir.join("model"),
-        non_empty_env("MODEL").or_else(|| non_empty_env("SUBAGENT_MODEL")),
-    )?;
+    sync_optional(&dir.join("model"), model)?;
     sync_optional(
         &dir.join("initial-prompt.txt"),
         read_text_or_file("PROMPT_FILE", "PROMPT")?,

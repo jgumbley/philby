@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createModels, fauxProvider, type Context, type OAuthCredential } from '@earendil-works/pi-ai';
 import { ModelRuntime, SettingsManager } from '@earendil-works/pi-coding-agent';
-import { availableModels, configuredModels, models, modelScope, refreshModels } from '../src/models.js';
+import { availableModels, configuredModels, models, modelScope, refreshModels, validateModel } from '../src/models.js';
 import { modelReference } from '../src/providers.js';
 
 const localModel={id:'owner/flash-next-custom:q3',name:'Local Flash Next',reasoning:false,input:['text'],contextWindow:12288,maxTokens:2048,cost:{input:0,output:0,cacheRead:0,cacheWrite:0},compat:{supportsDeveloperRole:false,maxTokensField:'max_tokens'}};
@@ -192,4 +192,12 @@ test('deterministic development models need no production configuration',t=>{
   `],{env:{PATH:process.env.PATH,PHILBY_ROOT:directory,PI_OFFLINE:'1'},encoding:'utf8',timeout:15000});
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr);
+});
+
+test('validateModel accepts available models and rejects unconfigured or unknown ones',async t=>{
+  const options=fixture(t);
+  assert.deepEqual(await validateModel('test-local/second-model',{...options,env:{PHILBY_TEST_PROVIDER:'0'}}),{provider:'test-local',modelId:'second-model'});
+  await assert.rejects(()=>validateModel('test-unconfigured/no-auth',{...options,env:{PHILBY_TEST_PROVIDER:'0'}}),/Model unavailable/);
+  await assert.rejects(()=>validateModel('openai-codex/gpt-5.3-codex',{...options,env:{PHILBY_TEST_PROVIDER:'0'}}),/Model unavailable/);
+  await assert.rejects(()=>validateModel('not-a-model-ref',{...options,env:{PHILBY_TEST_PROVIDER:'0'}}),/provider\/model-id/);
 });

@@ -255,15 +255,29 @@ impl Viewer {
             document.anchor(self.view.offset.clamp(row.saturating_sub(last), row));
     }
 
+    fn action(&self, name: &str) -> Result<()> {
+        let page = self.current_page().ok_or("Open a page to run a target.")?;
+        self.editor
+            .as_ref()
+            .ok_or("Open the wiki in a Philby frame to run a target.")?
+            .action(page, name)
+    }
+
     fn activate(&mut self, link: Option<usize>, document: &Document) {
-        match link.and_then(|i| document.links.get(i)) {
-            Some(Target::Page(key)) => self.navigate(Location {
+        if let Some(target) = link.and_then(|i| document.links.get(i)) {
+            self.follow(target);
+        }
+    }
+
+    fn follow(&mut self, target: &Target) {
+        match target {
+            Target::Page(key) => self.navigate(Location {
                 page: Some(key.clone()),
                 ..Location::default()
             }),
-            Some(Target::Web(url)) => self.message = format!("Ctrl+click to open source: {url}"),
-            Some(Target::Missing(target)) => self.message = format!("Unresolved link: {target}"),
-            None => (),
+            Target::Make(name) => self.message = self.action(name).err().unwrap_or_default(),
+            Target::Web(url) => self.message = format!("🌐 Ctrl+click to open source: {url}"),
+            Target::Missing(target) => self.message = format!("⚠️ Unresolved link: {target}"),
         }
     }
 
