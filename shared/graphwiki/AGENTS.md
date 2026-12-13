@@ -1,6 +1,6 @@
 # Engine instructions
 
-Follow the [shared prime directives](../../FRAME.md).
+Follow the [shared prime directives](../../AGENTS.md#prime-directives).
 
 This directory is Philby-owned Rust source for shared graph operations and their
 build. Each wiki frame owns its research content and authoring conventions.

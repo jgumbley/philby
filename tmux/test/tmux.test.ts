@@ -190,7 +190,7 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
     terminal.stdin!.end();
     assert.equal(await exited,0,output);
-    assert.match(stripVTControlCharacters(output),/run accomplished/);
+    assert.match(stripVTControlCharacters(output),/start accomplished/);
     assert.equal(await running('alpha'),undefined);
     assert.equal(await running('worker'),undefined);
     assert.equal(existsSync(join(env.PHILBY_FRAMES_DIR,'alpha','.state','durable.sqlite')),true);
@@ -516,7 +516,7 @@ test('native model shortlist toggles all models, cancels locally and preserves s
   const project=join(directory,'picker-root');
   const agent=join(project,'.pi','agent');
   mkdirSync(agent,{recursive:true});
-  for(const name of ['.env.schema','FRAME.md','shared','tmux']) symlinkSync(join(root,name),join(project,name));
+  for(const name of ['.env.schema','AGENTS.md','FRAME.md','shared','tmux']) symlinkSync(join(root,name),join(project,name));
   writeFileSync(join(agent,'settings.json'),JSON.stringify({enabledModels:['test/test']}));
   const environment={...env,PHILBY_ROOT:project};
   const make=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,environment);
@@ -600,12 +600,19 @@ test('/new clears the old conversation from the terminal',async()=>{
   } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
+async function disposeScribe(sandbox:string,frameEnv:NodeJS.ProcessEnv) {
+  try {await cli('stop',undefined,frameEnv);}
+  finally {
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    rmSync(sandbox,{recursive:true,force:true});
+  }
+}
+
 test('transcription pane is unique to its frame and flushes on pane and frame close',async()=>{
   const sandbox=mkdtempSync(join(tmpdir(),'philby-transcript-'));
   const fixtureRoot=join(sandbox,'root'),shared=join(fixtureRoot,'shared'),dist=join(fixtureRoot,'dist');
   const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
   const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
-  const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
   const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv));
   const file=join(frameEnv.PHILBY_FRAMES_DIR,'scribe','transcript.txt');
   mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(dist);
@@ -614,7 +621,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
     if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
     else symlinkSync(join(root,'shared',entry),join(shared,entry));
   }
-  for(const entry of ['tmux','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
+  for(const entry of ['tmux','AGENTS.md','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
   symlinkSync(join(root,'dist','src'),join(dist,'src'));
   writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
   writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
@@ -622,7 +629,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
   const start=async()=>JSON.parse(await command('-C',shared,'listen','id=scribe'));
   try {
-    await agent('open');
+    await cli('open','scribe',frameEnv);
     const first=await start();
     await until(async()=>existsSync(file));
     assert.deepEqual([first.started,(await start()).started],[true,false]);
@@ -634,11 +641,7 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
     await until(async()=>readFileSync(file,'utf8').endsWith('ready\n'));
     await tmux('send-keys','-t','philby:scribe','/close','Enter');
     await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\nready\nfinal\n');
-  } finally {
-    await agent('cleanup').catch(()=>{});
-    spawnSync('tmux',['-L',socket,'kill-server']);
-    rmSync(sandbox,{recursive:true,force:true});
-  }
+  } finally {await disposeScribe(sandbox,frameEnv);}
 });
 
 test('/listen, /git and /wiki start panes from the TUI and record them for the agent',async()=>{
@@ -646,7 +649,6 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
   const fixtureRoot=join(sandbox,'root'),shared=join(fixtureRoot,'shared'),dist=join(fixtureRoot,'dist');
   const frameEnv={...env,PHILBY_ROOT:fixtureRoot,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
   const command=(...args:string[])=>run('make',['--no-print-directory',...args],undefined,frameEnv);
-  const agent=(action:string)=>run(process.execPath,['dist/src/cli.js',action,'scribe'],undefined,frameEnv);
   const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv)) as {name:string;pane:string;target:string;source:string;log:string|null}[];
   const frameDir=join(frameEnv.PHILBY_FRAMES_DIR,'scribe');
   const file=join(frameDir,'transcript.txt');
@@ -657,7 +659,7 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
     if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
     else symlinkSync(join(root,'shared',entry),join(shared,entry));
   }
-  for(const entry of ['tmux','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
+  for(const entry of ['tmux','AGENTS.md','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
   symlinkSync(join(root,'dist','src'),join(dist,'src'));
   writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
   writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
@@ -675,7 +677,7 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
   ].join('\n'));
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
   try {
-    await agent('open');
+    await cli('open','scribe',frameEnv);
     await until(async()=>{
       const text=await screen();
       return text.includes('/listen') && text.includes('/git') && text.includes('/wiki');
@@ -740,9 +742,5 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
 
     await tmux('send-keys','-t','philby:scribe','/close','Enter');
     await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\n');
-  } finally {
-    await agent('cleanup').catch(()=>{});
-    spawnSync('tmux',['-L',socket,'kill-server']);
-    rmSync(sandbox,{recursive:true,force:true});
-  }
+  } finally {await disposeScribe(sandbox,frameEnv);}
 });

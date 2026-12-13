@@ -13,6 +13,8 @@ const directory = mkdtempSync(join(tmpdir(), 'philby-history-'));
 process.env.PHILBY_ROOT = directory;
 process.env.PHILBY_FRAMES_DIR = join(directory, 'frames');
 cpSync(new URL('../../.env.schema', import.meta.url), join(directory, '.env.schema'));
+const agentRules = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8').trim();
+writeFileSync(join(directory, 'AGENTS.md'), agentRules);
 const guidance = readFileSync(new URL('../../FRAME.md', import.meta.url), 'utf8').trim();
 writeFileSync(join(directory, 'FRAME.md'), guidance);
 cpSync(new URL('../../shared/frame', import.meta.url), join(directory, 'shared', 'frame'), { recursive: true });
@@ -67,6 +69,7 @@ test('renderHistory projects sessions, compactions, tool calls and clipped tool 
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} user\]\nsecond prompt/);
     assert.match(output, /\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} assistant\]\nSecond session complete\./);
     assert.ok(!output.includes('private-chain-of-thought'));
+    assert.ok(!output.includes(agentRules));
     assert.ok(!output.includes(guidance));
   } finally {
     await p.close();

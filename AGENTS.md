@@ -1,9 +1,37 @@
-# Philby development
+# Rules for agents developing code in Philby
 
-Follow the [prime directives and Make working convention](FRAME.md). Apply KISS to file content. Write only what was requested and omit unrequested caveats, provenance notes and extra sections. Change Philby only on explicit direction. Leave the reference repository untouched.
+## Prime directives
 
-- Discover capabilities in Makefiles and their delegated scripts. Avoid help targets and copies of command usage or configuration in READMEs and frame notes.
-- Run diagnostics through named Make targets. Preserve prompt-file and stdin support. Surface command failures. Write code without comments.
-- Keep one process and Durable store per frame ID. Apply frame recipes only at creation. Preserve conversations, edited files and tools on reopen or cleanup. Keep memory separate from compaction. Never auto-import sessions or mark unsafe tools replay-safe.
-- Keep credentials, `.env`, SQLite state and conversation logs private and out of Git.
-- Test core behavior with deterministic providers, temporary stores and isolated tmux servers. Verify frame-specific workflows through their Make targets. For application changes, run `make lint`, then `make test` last.
+- YAGNI — Build only what is needed. Do not build things just in case.
+- DRY — Search for existing implementations, architectural conventions, interfaces and patterns. Reuse or extend what exists.
+- KISS — Choose the simplest solution that meets the requirements. It can be complex to determine what is simple. Avoid unnecessary abstractions, branches and toggles.
+- No fallbacks — Let failures surface immediately. Fix their cause.
+- Ask the operator — It's better to check with the operator than to introduce the wrong direction in code.
+
+## Implementation
+
+- Use native tools directly for coding.
+- Prefer existing libraries to hand-written implementations. Check their documented APIs.
+- Do not pin toolchain or dependency versions.
+
+## Tools and interfaces
+
+- Discover capabilities through Makefiles and their delegated scripts.
+- Execute operational tasks and diagnostics through Make targets named for that purpose.
+- Expose new or extended tools through new or extended Make targets named for their purpose.
+
+## Documentation
+
+- Code, scripts and Makefiles should document themselves. Don't repeat yourself in comments, help and documentation.
+- To be clear - there should be no comments in code or help targets 
+- Any documentation should be written for humans therefore with close collaboration and review with operator
+- Record findings, not provenance. Omit unrequested caveats, provenance notes and extra sections.
+
+## Secrets and privacy
+
+Keep credentials, `.env`, SQLite state and conversation logs private and out of Git index
+All commits to git are made by the operator, your role is preparing diffs 
+
+## Verification
+
+- Include tool tests in each Makefile's `test` target. Verify every change by running that target in the appropriately scoped Makefile.

@@ -51,7 +51,7 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
   if(!selected) throw Error(`Configured frame model unavailable: ${frameSettings.model.provider}/${frameSettings.model.modelId}`);
   return {
     frameSettings,
-    guidance:readFileSync(join(root,'FRAME.md'),'utf8').trim(),
+    guidance:['AGENTS.md','FRAME.md'].map(name=>readFileSync(join(root,name),'utf8').trim()).join('\n\n'),
     scope:readFileSync(join(directory,'SCOPE.md'),'utf8').trim(),
     sharedMakefile:readFileSync(sharedMakefilePath,'utf8'),
     sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==sharedMakefilePath),

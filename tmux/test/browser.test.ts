@@ -40,7 +40,7 @@ function workspace(framesRoot?:string) {
   });
   const adapter=(source:string)=>run(process.execPath,['--input-type=module','-e',`const m=await import('./dist/tmux/index.js');${source}`]);
   const tmux=(...args:string[])=>run('tmux',['-L',server,...args]);
-  const cleanup=()=>run('make',['--no-print-directory','cleanup']);
+  const cleanup=()=>run('make',['--no-print-directory','stop']);
   return {directory,env,file,adapter,tmux,cleanup,dispose:()=>{spawnSync('tmux',['-L',server,'kill-server']);rmSync(directory,{recursive:true,force:true});}};
 }
 

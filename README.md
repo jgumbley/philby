@@ -1,16 +1,18 @@
-# Philby
+# 🕵️ Philby
 
-Philby is a working environment where you build tools as you work. You describe what you want in plain language. Pi uses the tools you already have and can write small programs to fill the gaps. You decide what to build and what to keep.
+Philby is an environment for getting work done with LLMs. You describe what you want in plain language. If philby can't complete the work you can build a new tool so the capabilities compound.
 
-Philby runs Pi in tmux and organises work into **frames**. Each frame is a persistent workspace with its own purpose, files, tools and conversation.
+Philby organises work into **frames**. A frame is a customizable workspace that develops around a particular activity. As you work, the frame accumulates three kinds of knowledge.
 
-For example, in a photography frame you might ask Pi to make a contact sheet from a folder of photos. Once you like the layout, Pi can save the steps as a script and give it a name in the frame’s Makefile. When the next batch arrives, you can run the command yourself or ask Pi to use it.
+- **Procedural** — how to do things, stored in Makefiles and scripts.
+- **Declarative** — what is known, stored the frame's wiki and for supporting context files.
+- **Historical** — what happened, stored in conversation logs.
 
-Close a frame and reopen it to pick up where you left off. Use `/new` to start a fresh conversation in the same workspace. You can still run the tools you’ve built, consult your files and wiki, and search the conversation history for earlier decisions.
+Frames are durable, so you can Close a frame and reopen it to pick up where you left off. You can start a fresh LLM session with `/new` or switch language models without losing the workspace or the knowledge it holds.
 
 ## First run
 
-On macOS or Linux you need Node.js 22.19 or later, npm, GNU Make, Bash, and tmux.
+On macOS or Linux you need Node.js 22.19 or later, npm, rustup, Git, GNU Make, Bash, and tmux.
 
 Each frame can use a model from one of Pi’s built-in providers or a custom provider, including a locally hosted model. [Local provider example](models.json.example)
 
@@ -20,7 +22,7 @@ Each frame can use a model from one of Pi’s built-in providers or a custom pro
 
 ## Working in a frame
 
-A plain frame starts with Pi’s native coding tools, the prime directives, and the Make working convention from `FRAME.md`. Its own `SCOPE.md` supplies its purpose. The repository’s `AGENTS.md` guides development of Philby itself. [Frame convention](FRAME.md) · [Development guidance](AGENTS.md)
+Every frame starts with Pi’s native coding tools. On open and on `/new`, Philby loads the shared development rules in [AGENTS.md](AGENTS.md), the frame conventions in [FRAME.md](FRAME.md) and the frame’s own `SCOPE.md`, in that order.
 
 Each frame keeps its harness settings (`model`, optional `thinkingLevel`, and `toolSources`) in `.state/settings.json`. Edit the file while the frame is closed, then reopen it. Tool environment variables belong in the frame’s `.env` and `.env.schema`.
 

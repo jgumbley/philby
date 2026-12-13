@@ -13,6 +13,8 @@ import { AgentDoc, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-wor
 const directory=mkdtempSync(join(tmpdir(),'philby-test-'));
 process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'frames');
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
+const agentRules=readFileSync(new URL('../../AGENTS.md',import.meta.url),'utf8').trim();
+writeFileSync(join(directory,'AGENTS.md'),agentRules);
 const guidance=readFileSync(new URL('../../FRAME.md',import.meta.url),'utf8').trim();
 writeFileSync(join(directory,'FRAME.md'),guidance);
 cpSync(new URL('../../shared/frame',import.meta.url),join(directory,'shared','frame'),{recursive:true});
@@ -363,6 +365,16 @@ async function providerRequest(context:TranscriptContext) {
   const tools=payload.tools.map(tool=>tool.function.name).sort();
   return {system,tools};
 }
+function assertPromptOrder(system:string,...sections:string[]) {
+  let previous=-1;
+  for(const section of sections) {
+    const index=system.indexOf(section);
+    const label=section.split('\n')[0];
+    assert.ok(index>previous,`Missing or misplaced section: ${label}`);
+    assert.equal(system.lastIndexOf(section),index,`Duplicate section: ${label}`);
+    previous=index;
+  }
+}
 const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 test('show_image returns the image and canonical display path',async()=>{
   const path='pixel.PNG';
@@ -457,8 +469,7 @@ test('model-only frames receive the shared Makefile and five native tools while 
     assert.equal(readFileSync(join(tools,'result'),'utf8'),'verified\n');
     for(const request of requests) {
       assert.deepEqual(request.tools,['bash','edit','read','show_image','write']);
-      assert.ok(request.system.includes(guidance));
-      assert.ok(request.system.includes(sharedMakefile.trim()));
+      assertPromptOrder(request.system,agentRules,guidance,defaultScope.trim(),sharedMakefile.trim());
       assert.match(request.system,/^listen:$/m);
       assert.doesNotMatch(request.system,/^(help|ask|reason|twitter):/m);
     }
@@ -487,27 +498,42 @@ test('reopening with selected sources adds only their current references',async(
     p=await Frame.open(name,f.models,model);
     await submit();
     assert.equal(systems.length,2);
-    assert.equal(systems[0].split(file).length,2);
+    assertPromptOrder(systems[0],agentRules,guidance,defaultScope.trim(),sharedMakefile.trim(),file);
     assert.doesNotMatch(systems[0],/secret-target-body|shared-tool/);
     assert.ok(!systems[0].includes(join(directory,'shared','Makefile')));
-    assert.equal(systems[1].split(sharedMakefile.trim()).length,2);
+    assertPromptOrder(systems[1],agentRules,guidance,defaultScope.trim(),sharedMakefile.trim());
     assert.doesNotMatch(systems[1],/<tool-sources>/);
     assert.ok(!systems[1].includes(file));
     assert.doesNotMatch(systems[1],/shared-tool/);
   }finally{await p.close();}
 });
-test('frame scope survives compaction and loads independently on reopening',async()=>{
+test('reopening an older frame puts agent rules before the existing frame sections',async()=>{
+  const f=fixture([async context=>{
+    const {system}=await providerRequest(context);
+    assertPromptOrder(system,agentRules,guidance,defaultScope.trim(),sharedMakefile.trim());
+    assert.doesNotMatch(system,/previous frame guidance/);
+    return fauxAssistantMessage('done');
+  }]);
+  let p=await Frame.open('older-frame',f.models,model);
+  try {
+    const id=p.conversation.id;
+    const sections={'frame-guidance':'previous frame guidance','frame-scope':defaultScope.trim()};
+    await p.conversation.submit({type:'write',entry:{kind:'fixture',model:[{role:'system',content:'',sections,timestamp:Date.now()}]}},ctx);
+    await p.close();
+    p=await Frame.open('older-frame',f.models,model);
+    assert.equal(p.conversation.id,id);
+    assert.equal((await (await p.conversation.submit({type:'input',content:'continue'},ctx)).wait(ctx)).status,'done');
+  }finally{await p.close();}
+});
+test('agent rules precede frame guidance and the active scope after compaction and reopening',async()=>{
   const a=prepare('instructions-a'),b=prepare('instructions-b');
   assert.equal(readFileSync(join(a.tools,'SCOPE.md'),'utf8'),defaultScope);
-  writeFileSync(join(directory,'AGENTS.md'),'root-only-instructions');
   writeFileSync(join(a.tools,'SCOPE.md'),'alpha-only-instructions');
   writeFileSync(join(b.tools,'SCOPE.md'),'beta-only-instructions');
   const verify=(scope:string)=>async(context:TranscriptContext)=>{
     const request=await providerRequest(context);
-    assert.ok(request.system.includes(scope));
-    assert.ok(request.system.includes(sharedMakefile.trim()));
-    assert.ok(request.system.includes(guidance));
-    assert.doesNotMatch(request.system,/root-only-instructions/);
+    assertPromptOrder(request.system,agentRules,guidance,scope,sharedMakefile.trim());
+    assert.deepEqual(request.system.match(/(?:alpha-only|beta-only|changed-alpha)-instructions/g),[scope]);
     return fauxAssistantMessage('instructions verified');
   };
   const f=fixture([fauxAssistantMessage('older history summarized'),verify('alpha-only-instructions'),verify('alpha-only-instructions'),verify('changed-alpha-instructions')]);
@@ -674,6 +700,7 @@ test('new reloads instructions, sources, settings and tool environment only at t
   const submit=async()=>assert.equal((await (await p.conversation.submit({type:'input',content:'inspect'},ctx)).wait(ctx)).status,'done');
   try {
     await submit();
+    writeFileSync(join(directory,'AGENTS.md'),'Reloaded agent rules.');
     writeFileSync(join(directory,'FRAME.md'),guidance+'\nReloaded shared instructions.');
     writeFileSync(scope,'Reloaded frame scope.');
     writeFileSync(join(directory,'shared','Makefile'),sharedMakefile+'reload-probe:\n');
@@ -696,15 +723,18 @@ test('new reloads instructions, sources, settings and tool environment only at t
     await submit();
     await submit();
     assert.equal(requests[2].system,requests[3].system);
-    assert.match(requests[2].system,/Reloaded shared instructions/);
-    assert.match(requests[2].system,/Reloaded frame scope/);
-    assert.match(requests[2].system,/reload-probe:/);
-    assert.ok(requests[2].system.includes(source));
+    assertPromptOrder(requests[2].system,'Reloaded agent rules.','Reloaded shared instructions.','Reloaded frame scope.','reload-probe:',source);
+    assert.ok(!requests[2].system.includes(agentRules));
     writeFrameSettings(tools,{model});
     await p.operation({op:'new'});
     await submit();
     assert.doesNotMatch(requests[4].system,/local\.mk/);
-  }finally{writeFileSync(join(directory,'FRAME.md'),guidance);writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);await p.close();}
+  }finally{
+    writeFileSync(join(directory,'AGENTS.md'),agentRules);
+    writeFileSync(join(directory,'FRAME.md'),guidance);
+    writeFileSync(join(directory,'shared','Makefile'),sharedMakefile);
+    await p.close();
+  }
 });
 test('new validates configuration before clearing history or the current environment',async()=>{
   const f=fixture();
@@ -715,7 +745,6 @@ test('new validates configuration before clearing history or the current environ
     const env=p.env;
     const tools=paths(p.id).tools;
     const settingsFile=frameSettingsPath(tools);
-    const scope=readFileSync(join(tools,'SCOPE.md'),'utf8');
     const invalid=[
       {file:settingsFile,content:JSON.stringify({model:'invalid'}),error:/Invalid frame settings/},
       {file:settingsFile,content:JSON.stringify({model:'missing/model'}),error:/model unavailable/},
@@ -730,10 +759,14 @@ test('new validates configuration before clearing history or the current environ
       assert.deepEqual(await p.operation({op:'capture',all:true}),before);
       assert.equal(p.env,env);
     }
-    rmSync(join(tools,'SCOPE.md'));
-    await assert.rejects(p.operation({op:'new'}),/ENOENT/);
-    writeFileSync(join(tools,'SCOPE.md'),scope);
-    assert.deepEqual(await p.operation({op:'capture',all:true}),before);
+    for(const file of [join(directory,'AGENTS.md'),join(tools,'SCOPE.md')]) {
+      const original=readFileSync(file,'utf8');
+      rmSync(file);
+      try {await assert.rejects(p.operation({op:'new'}),/ENOENT/);}
+      finally {writeFileSync(file,original);}
+      assert.deepEqual(await p.operation({op:'capture',all:true}),before);
+      assert.equal(p.env,env);
+    }
     await p.operation({op:'new'});
   }finally{await p.close();}
 });
