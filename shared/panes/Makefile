@@ -31,7 +31,7 @@ wiki-edit-%: edit-force
 wiki-action-%: export WIKI_ACTION = $*
 wiki-action-%: edit-force
 	@page="$${WIKI_ACTION%%..*}"; target="$${WIKI_ACTION#*..}"; \
-	[[ "$$WIKI_ACTION" == *..* && "$$page" =~ ^[a-zA-Z0-9_.-]+$$ && "$$target" =~ ^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$$ ]] || exit 1; \
+	[[ "$$WIKI_ACTION" == *..* && "$$page" =~ ^[a-zA-Z0-9_.-]+$$ && "$$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$$ ]] || exit 1; \
 	exec $(MAKE) --no-print-directory -r -f Makefile -- "$$target" "PAGE=$$page"
 
 subagent-%: edit-force

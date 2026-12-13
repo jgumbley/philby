@@ -79,6 +79,26 @@ const SELECTED_BG: Color = Color::Rgb {
     g: 64,
     b: 74,
 };
+const BUTTON_FG: Color = Color::Rgb {
+    r: 214,
+    g: 240,
+    b: 224,
+};
+const BUTTON_BG: Color = Color::Rgb {
+    r: 44,
+    g: 66,
+    b: 56,
+};
+const BUTTON_SELECTED_FG: Color = Color::Rgb {
+    r: 24,
+    g: 36,
+    b: 30,
+};
+const BUTTON_SELECTED_BG: Color = Color::Rgb {
+    r: 147,
+    g: 204,
+    b: 176,
+};
 
 #[derive(Default)]
 pub struct Viewport {
@@ -203,7 +223,7 @@ fn print_run(
     selected: Option<usize>,
 ) -> io::Result<()> {
     let cell = &run[0];
-    let look = appearance(cell, selected);
+    let look = appearance(cell, document, selected);
     queue!(
         output,
         style::SetAttribute(Attribute::Reset),
@@ -228,23 +248,49 @@ struct Look {
     attrs: &'static [Attribute],
 }
 
-fn appearance(cell: &Cell, selected: Option<usize>) -> Look {
+fn appearance(cell: &Cell, document: &Document, selected: Option<usize>) -> Look {
     match cell.link {
-        Some(link) if Some(link) == selected => Look {
-            fg: SELECTED_FG,
-            bg: SELECTED_BG,
-            attrs: &[Attribute::Underlined],
-        },
-        Some(_) => Look {
-            fg: LINK,
-            bg: Color::Reset,
-            attrs: &[Attribute::Underlined],
-        },
+        Some(link) => link_look(document, link, Some(link) == selected),
         None => Look {
             fg: color(cell.style),
             bg: Color::Reset,
             attrs: attributes(cell.style),
         },
+    }
+}
+
+fn link_look(document: &Document, link: usize, active: bool) -> Look {
+    if matches!(document.links.get(link), Some(Target::Make(_))) {
+        return button_look(active);
+    }
+    if active {
+        Look {
+            fg: SELECTED_FG,
+            bg: SELECTED_BG,
+            attrs: &[Attribute::Underlined],
+        }
+    } else {
+        Look {
+            fg: LINK,
+            bg: Color::Reset,
+            attrs: &[Attribute::Underlined],
+        }
+    }
+}
+
+fn button_look(active: bool) -> Look {
+    if active {
+        Look {
+            fg: BUTTON_SELECTED_FG,
+            bg: BUTTON_SELECTED_BG,
+            attrs: &[Attribute::Bold],
+        }
+    } else {
+        Look {
+            fg: BUTTON_FG,
+            bg: BUTTON_BG,
+            attrs: &[Attribute::Bold],
+        }
     }
 }
 

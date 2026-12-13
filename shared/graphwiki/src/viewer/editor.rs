@@ -29,7 +29,7 @@ fn action_page(page: &str) -> bool {
 }
 
 fn action_target(page: &str, name: &str) -> Result<String> {
-    if !named(name) || name.starts_with('-') {
+    if !named(name) || name.starts_with(['-', '.']) {
         return Err("Supply a named Make target".into());
     }
     if !action_page(page) {
@@ -52,14 +52,14 @@ impl FrameEditor {
             .canonicalize()
             .map_err(|error| error.to_string())?;
         let path = file.to_string_lossy();
-        let pane = format!("wiki-edit-{}", short_hash(&path));
+        let pane = wiki_pane("edit", &page.name, &path);
         let target = format!("wiki-edit-{}", encode_base64url(path.as_bytes()));
         self.launch(&pane, &target)
     }
 
     pub fn action(&self, page: &Page, name: &str) -> Result<()> {
         let target = action_target(&page.name, name)?;
-        let pane = format!("wiki-action-{}", short_hash(&target));
+        let pane = wiki_pane("action", &format!("{name}-{}", page.name), &target);
         self.launch(&pane, &target)
     }
 
@@ -229,6 +229,22 @@ fn send_frame_input(content: &str) -> Result<()> {
     finish_input(child, content)
 }
 
+fn wiki_pane(kind: &str, label: &str, identity: &str) -> String {
+    let prefix = format!("wiki-{kind}-");
+    let suffix = short_hash(identity);
+    let mut slug = label
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase();
+    if slug.is_empty() {
+        slug.push_str("page");
+    }
+    slug.truncate(64 - prefix.len() - suffix.len() - 1);
+    format!("{prefix}{}-{suffix}", slug.trim_end_matches('-'))
+}
+
 fn short_hash(value: &str) -> String {
     let digest = Sha256::digest(value.as_bytes());
     digest
@@ -309,6 +325,15 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn wiki_panes_bound_labels_and_distinguish_identical_page_names() {
+        let label = "A".repeat(100);
+        let pane = super::wiki_pane("action", &label, "first");
+        assert_eq!(pane.len(), 64);
+        assert_ne!(pane, super::wiki_pane("action", &label, "second"));
+        assert!(super::wiki_pane("edit", "中文", "path").starts_with("wiki-edit-page-"));
+    }
+
+    #[test]
     fn actions_dispatch_frame_targets_with_page_context() {
         let frame = tempfile::tempdir().unwrap();
         let editor = FrameEditor {
@@ -319,7 +344,7 @@ mod tests {
         fs::write(
             &editor.makefile,
             format!(
-                "pane-start:\n\t@$(MAKE) -f '{}' \"$$TARGET\"\n",
+                "pane-start:\n\t@printenv PANE > pane\n\t@$(MAKE) -f '{}' \"$$TARGET\"\n",
                 panes.display()
             ),
         )
@@ -332,12 +357,16 @@ mod tests {
         let page = Page::parse("pages", "moment-bank-turn".into(), String::new()).unwrap();
         for name in ["moment-open", "another"] {
             editor.action(&page, name).unwrap();
+            let pane = fs::read_to_string(frame.path().join("pane")).unwrap();
+            assert!(pane.starts_with(&format!("wiki-action-{name}-moment-bank-turn-")));
             assert_eq!(
                 fs::read_to_string(frame.path().join("result")).unwrap(),
                 format!("{name} moment-bank-turn\n")
             );
         }
-        for name in ["missing", "--eval", "a=b", "a b", "$(bad)", "../test", ""] {
+        for name in [
+            "missing", "--eval", ".PHONY", "..foo", "a=b", "a b", "$(bad)", "../test", "",
+        ] {
             assert!(editor.action(&page, name).is_err());
         }
     }
@@ -352,7 +381,7 @@ mod tests {
         };
         fs::write(
             &editor.makefile,
-            "pane-start:\n\t@printenv TARGET > target\n\t@printenv PANE_SOURCE > source\n",
+            "pane-start:\n\t@printenv PANE > pane\n\t@printenv TARGET > target\n\t@printenv PANE_SOURCE > source\n",
         )
         .unwrap();
         for section in ["pages", "journals"] {
@@ -361,6 +390,8 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, "# Score").unwrap();
             editor.open(&root, &page).unwrap();
+            let pane = fs::read_to_string(frame.path().join("pane")).unwrap();
+            assert!(pane.starts_with("wiki-edit-a-score-literal-"));
             let target = fs::read_to_string(frame.path().join("target")).unwrap();
             let encoded = target.trim_end().strip_prefix("wiki-edit-").unwrap();
             assert_eq!(

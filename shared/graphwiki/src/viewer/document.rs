@@ -361,10 +361,10 @@ impl<'a> Markdown<'a> {
             ..
         } = &tag
         {
+            let target = resolve(self.graph, self.page, *link_type, dest_url);
             mark.link = Some(self.document.links.len());
-            self.document
-                .links
-                .push(resolve(self.graph, self.page, *link_type, dest_url));
+            self.document.links.push(target);
+            self.start_action(mark);
         }
         if mark.style != Style::Title {
             mark.style = style_of(&tag).unwrap_or(mark.style);
@@ -382,12 +382,21 @@ impl<'a> Markdown<'a> {
         }
     }
 
+    fn start_action(&mut self, mark: Mark) {
+        if matches!(
+            mark.link.map(|i| &self.document.links[i]),
+            Some(Target::Make(_))
+        ) {
+            self.document.append(" ⚡ ", mark);
+        }
+    }
+
     fn action_label(&mut self, tag: &TagEnd, mark: Mark) {
         if *tag != TagEnd::Link {
             return;
         }
         if let Some(Target::Make(name)) = mark.link.map(|i| &self.document.links[i]) {
-            self.document.append(&format!(" [⚡ make {name}]"), mark);
+            self.document.append(&format!(" · {name} "), mark);
         }
     }
 
@@ -533,7 +542,7 @@ mod tests {
                 Target::Make("test".into())
             ]
         );
-        assert!(lines(&doc).contains(&"launch  Play [⚡ make moment-open]".into()));
+        assert!(lines(&doc).contains(&"launch   ⚡ Play · moment-open ".into()));
     }
 
     #[test]
