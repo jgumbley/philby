@@ -2,7 +2,7 @@ include $(dir $(lastword $(MAKEFILE_LIST)))../Makefile
 
 .PHONY: listen-record wiki-pane-view git-view btop-view
 ifeq ($(MAKECMDGOALS),listen-record)
-include $(ROOT)/platform.mk
+include $(ROOT)/shared/platform.mk
 endif
 listen-record:
 ifeq ($(PHILBY_PLATFORM),Linux)

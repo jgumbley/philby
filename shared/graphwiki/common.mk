@@ -1,4 +1,4 @@
-include $(dir $(lastword $(MAKEFILE_LIST)))clipboard.mk
+include $(dir $(lastword $(MAKEFILE_LIST)))../clipboard.mk
 
 .PHONY: digest ingest
 

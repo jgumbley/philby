@@ -1,8 +1,8 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := start
-include platform.mk
-include shared/graphwiki/clipboard.mk
+include shared/platform.mk
+include shared/clipboard.mk
 export id PHILBY_DETACHED
 .PHONY: start window build config-lint lint units test acceptance digest ingest quit stop clean rust-lint rust-test rust-build
 define success

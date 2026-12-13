@@ -617,14 +617,14 @@ test('transcription pane is unique to its frame and flushes on pane and frame cl
   const file=join(frameEnv.PHILBY_FRAMES_DIR,'scribe','transcript.txt');
   mkdirSync(join(shared,'transcribe'),{recursive:true});mkdirSync(dist);
   symlinkSync(join(root,'target'),join(fixtureRoot,'target'));
-  for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe')) {
+  for(const entry of readdirSync(join(root,'shared')).filter(name=>name!=='transcribe' && name!=='platform.mk')) {
     if(entry==='frame') cpSync(join(root,'shared',entry),join(shared,entry),{recursive:true});
     else symlinkSync(join(root,'shared',entry),join(shared,entry));
   }
   for(const entry of ['tmux','AGENTS.md','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
   symlinkSync(join(root,'dist','src'),join(dist,'src'));
   writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
-  writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
+  writeFileSync(join(shared,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
   const start=async()=>JSON.parse(await command('-C',shared,'listen','id=scribe'));
@@ -662,7 +662,6 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
   for(const entry of ['tmux','AGENTS.md','FRAME.md','.env.schema']) symlinkSync(join(root,entry),join(fixtureRoot,entry));
   symlinkSync(join(root,'dist','src'),join(dist,'src'));
   writeFileSync(join(fixtureRoot,'Makefile'),'build:; @:\n');
-  writeFileSync(join(fixtureRoot,'platform.mk'),'PHILBY_PLATFORM := Darwin\n');
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(shared,'panes','Makefile'),[
     `ROOT := ${fixtureRoot}`,

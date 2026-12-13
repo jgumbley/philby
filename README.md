@@ -17,7 +17,7 @@ On macOS or Linux you need Node.js 22.19 or later, npm, rustup, Git, GNU Make, B
 Each frame can use a model from one of Pi’s built-in providers or a custom provider, including a locally hosted model. [Local provider example](models.json.example)
 
 1. From the checkout, run `make login` to connect your provider. This checkout keeps its Pi configuration in `.pi/agent/`.
-2. Set `DEFAULT_MODEL` in the checkout’s `.env` to a model available from that provider. The [example environment file](.env.example) shows the format.
+2. Set `DEFAULT_MODEL` in the checkout’s `.env` to a model available from that provider. The [environment schema](.env.schema) defines the format.
 3. Run `make` to open the frame chooser. Create a frame or select a saved one. A saved frame uses its own model.
 
 ## Working in a frame

@@ -13,10 +13,10 @@ fn fixture(root: &Path) {
         "DECISIONS.md",
         "Makefile",
         "common.mk",
-        "clipboard.mk",
+        "../clipboard.mk",
         "Cargo.toml",
-        ".clippy.toml",
-        "rustfmt.toml",
+        "../../.clippy.toml",
+        "../../rustfmt.toml",
         "tests/fixtures/consumer.mk",
     ] {
         let destination = root.join("engine").join(relative);

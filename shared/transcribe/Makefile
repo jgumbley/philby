@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
-include ../../platform.mk
+include ../platform.mk
 
 ifeq ($(PHILBY_PLATFORM),Darwin)
 BIN := ../../dist/transcribe

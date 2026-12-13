@@ -1,8 +1,6 @@
 # Browser tools
 
-These tools control your existing Chrome or Firefox session through pinned `puppeteer-core`. `browser-connect` opens a dedicated tmux service pane in the current Philby workspace and keeps one browser connection available for later commands. Tabs, cookies and logins remain in the browser's own profile. The tools do not launch a browser, download one or create an automation profile.
-
-Use Node 22.19 or newer and install the repository dependencies with `make deps`. The browser module has its own TypeScript build and uses the root npm lockfile.
+These tools control your existing Chrome or Firefox session through `puppeteer-core`. `browser-connect` opens a dedicated tmux service pane in the current Philby workspace and keeps one browser connection available for later commands. Tabs, cookies and logins remain in the browser's own profile. The tools do not launch a browser, download one or create an automation profile.
 
 ## Prepare the browser
 
@@ -26,37 +24,9 @@ The frame’s `.env` selects its default with `DEFAULT_BROWSER=chrome`, `firefox
 
 The script body comes from `PROMPT_FILE`, then `prompt`/`PROMPT`, then stdin. Use `await` directly and `return` a JSON-serializable result; no returned value prints `null`. This is local Node.js code using the standard [Puppeteer API](https://pptr.dev/api), not a JavaScript expression evaluated in a web page. Use `page.evaluate()` when code should execute inside the page.
 
-```sh
-make -C shared browser-connect BROWSER=chrome
-make -C shared browser-connect BROWSER=firefox
-make -C shared browser-status BROWSER=chrome
-make -C shared browser-tabs BROWSER=firefox
-make -C shared browser-run BROWSER=chrome TAB=example.com prompt='return await page.title();'
-make -C shared browser-run BROWSER=firefox TAB=example.com PROMPT_FILE=/absolute/path/read-page.js
-```
-
-The contents of `read-page.js` can be:
-
-```js
-return await page.evaluate(() => ({
-  title: document.title,
-  heading: document.querySelector('h1')?.textContent
-}));
-```
-
-For a multiline script on stdin:
-
-```sh
-make -C shared browser-run BROWSER=chrome <<'JS'
-const tab = await browser.newPage();
-await tab.goto('https://example.com');
-return {url: tab.url(), title: await tab.title()};
-JS
-```
-
 Navigation, clicks, filling fields, keyboard input and screenshots use ordinary Puppeteer methods. Call `await page.bringToFront()` before interacting with a background tab. For example, `await page.locator('input[name="search"]').fill('Philby')` fills a field, and `await page.screenshot({path: '/absolute/path/page.png'})` saves a screenshot. [Puppeteer documents differences between Chrome and Firefox](https://pptr.dev/webdriver-bidi).
 
-The shared wrapper delegates with `make -f`, preserving its caller's working directory. Each request carries that directory to the service, so relative prompt and output paths retain their caller's meaning. `make -C shared` sets that directory to `shared`. Use absolute paths when invoking from a frame, or use `make -f "$PHILBY_ROOT/shared/Makefile"` to retain the frame's directory.
+The [shared Makefile](../Makefile) preserves the caller's working directory. Each request carries that directory to the service, so relative prompt and output paths retain their caller's meaning.
 
 ## Service lifetime and concurrency
 
@@ -65,11 +35,6 @@ Each browser has one service pane in the workspace. A per-user SQLite lock is he
 Connection startup has a 120-second deadline, including Chrome approval. Requests wait up to 60 seconds in the queue; scripts have a 120-second execution deadline.
 
 Detaching from tmux leaves the service running. Closing an ordinary agent frame preserves an idle service; if it cancels an active browser request, the failure rules below apply. `browser-disconnect`, closing the service pane, or workspace cleanup stops it and releases the connection. There is no idle timeout or automatic restart. To connect again after shutdown, run `browser-connect` explicitly.
-
-```sh
-make -C shared browser-disconnect BROWSER=chrome
-make -C shared browser-disconnect BROWSER=firefox
-```
 
 Disconnecting leaves the browser and its tabs open. Scripts may explicitly close pages they created; avoid closing the browser when the intention is only to finish a script.
 
@@ -83,14 +48,14 @@ Firefox can retain its single BiDi session after a forced process termination. I
 
 Await every operation and finish all work before returning. Do not leave background timers, callbacks or unawaited promises running. Treat each script as independent: persistent JavaScript globals are not part of the interface. Puppeteer methods retain their documented behavior, including locator waiting and retries.
 
-## Verification
+## Pending Linux verification
 
-```sh
-make -C shared/browser lint test
-```
+Run the [repository tests](../../Makefile) and [browser acceptance suite](Makefile) on Linux. The suite uses temporary profiles, local pages and isolated tmux servers. Separately verify Chrome and Firefox on a Linux desktop with their usual profiles, disposable workspaces and disposable pages.
 
-Automated browser checks use temporary profiles, local fixture pages and isolated tmux servers. No personal profile is used by the automated suite.
+- Check status before connecting and after disconnecting. An absent service must report how to connect without launching or prompting a browser. An unavailable browser must fail without switching browsers.
+- Confirm the expected tabs, one persistent pane per browser and one Chrome approval per connection. Connecting again should focus the same pane.
+- Exercise stdin, inline and file prompts. Fill a field, click, read the result and capture only the disposable page. Check unique, missing and ambiguous tab matches.
+- Submit two requests together. Check they run in sequence and status shows the active caller and queue while work is pending. Verify the failure behaviour above for script errors, cancellation, client loss, deadlines and explicit reconnection without replay.
+- Detach and reattach, close an idle frame and check that a second workspace cannot claim the browser. Test explicit disconnect, pane closure and workspace shutdown. Visually confirm existing tabs and sign-ins survive.
 
-On 2026-10-26, the persistent service passed all 25 browser tests on macOS arm64 with Node 24.10.0. All 11 tmux tests and 55 core tests passed, together with the core and browser typechecks.
-
-The live Chrome connection attempt on 2026-10-26 reached the service's `connecting` state and exceeded its 120-second connection deadline. The desktop approval check remains pending. Run `browser-connect` again and accept Chrome's prompt, then use `browser-status` and a disposable page through `browser-run` to verify reuse of that approved connection. Linux verification is pending a separate session; see [linux.txt](../../linux.txt).
+Record the revision, distribution, display server, Node, GNU Make and browser versions, exit statuses, missing prerequisites and brief results. Keep profile data, private URLs, page content and logs out of the report.
