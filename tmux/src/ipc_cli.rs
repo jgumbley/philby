@@ -1,7 +1,7 @@
 use serde_json::{json, Map, Value};
 use std::{
     env, fs,
-    io::{self, BufRead, BufReader, IsTerminal, Write},
+    io::{self, BufRead, BufReader, IsTerminal, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{self, Command},
@@ -183,6 +183,23 @@ fn run_edit_nvim() -> Result<(), String> {
     if !status.success() {
         process::exit(status.code().unwrap_or(1));
     }
+    Ok(())
+}
+
+pub fn run_input(dest: Option<&str>) -> Result<(), String> {
+    let id = resolve_frame_id(dest, "input")?;
+    let mut content = String::new();
+    io::stdin()
+        .read_to_string(&mut content)
+        .map_err(|e| e.to_string())?;
+    if content.trim().is_empty() {
+        return Err("Supply input on stdin".into());
+    }
+    let (_, frames) = root_and_frames();
+    ipc_request(
+        &frame_socket(&frames, &id),
+        &json!({ "op": "input", "content": content }),
+    )?;
     Ok(())
 }
 

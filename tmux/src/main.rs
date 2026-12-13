@@ -68,6 +68,8 @@ fn run_ipc(refs: &[&str]) -> Result<bool, String> {
         ["pane-stop", id] => ipc_cli::run_pane_stop(Some(id))?,
         ["edit"] => ipc_cli::run_edit(false)?,
         ["edit", "nvim"] => ipc_cli::run_edit(true)?,
+        ["input"] => ipc_cli::run_input(None)?,
+        ["input", id] => ipc_cli::run_input(Some(id))?,
         _ => return Ok(false),
     }
     Ok(true)

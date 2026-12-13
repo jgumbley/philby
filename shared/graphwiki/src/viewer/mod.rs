@@ -11,6 +11,7 @@ use crossterm::{
 
 use crate::{graph::Graph, page::Page, publish, Result};
 use document::{Document, Target};
+pub use editor::run_from_env as edit_from_env;
 use editor::FrameEditor;
 
 #[derive(Clone, Default)]

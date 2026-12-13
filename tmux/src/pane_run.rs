@@ -124,7 +124,8 @@ fn run_pane(recipe: Recipe<'_>, channel: &str, started: &mut bool) -> Result<(),
         pane,
         label,
         editor: file.is_some(),
-        recorder: source == "shared" && target == "listen-record",
+        close_on_exit: source == "shared"
+            && (target == "listen-record" || target.starts_with("wiki-edit-")),
     };
     managed.run(channel, started)
 }
@@ -134,7 +135,7 @@ struct Managed {
     pane: String,
     label: String,
     editor: bool,
-    recorder: bool,
+    close_on_exit: bool,
 }
 
 impl Managed {
@@ -142,8 +143,8 @@ impl Managed {
         let _signal = Interrupt::ignore();
         loop {
             let status = self.execute(channel, started)?;
-            if self.recorder {
-                return recorder_result(status);
+            if self.close_on_exit {
+                return oneshot_result(&self.label, status);
             }
             self.prompt(status)?;
         }
@@ -194,11 +195,11 @@ fn signal_name(signal: i32) -> String {
     }
 }
 
-fn recorder_result(status: std::process::ExitStatus) -> Result<(), String> {
+fn oneshot_result(label: &str, status: std::process::ExitStatus) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("Recorder finished ({})", status_label(status)))
+        Err(format!("{label} finished ({})", status_label(status)))
     }
 }
 
@@ -320,14 +321,13 @@ fn base64_value(byte: u8) -> Result<u8, String> {
 }
 
 pub fn editor_document(source: &str, target: &str) -> Option<String> {
-    const PREFIX: &str = "edit-file-";
-    if source == "shared" {
-        target
-            .strip_prefix(PREFIX)
-            .and_then(|encoded| decode_base64url(encoded).ok())
-    } else {
-        None
+    if source != "shared" {
+        return None;
     }
+    target
+        .strip_prefix("edit-file-")
+        .or_else(|| target.strip_prefix("wiki-edit-"))
+        .and_then(|encoded| decode_base64url(encoded).ok())
 }
 
 pub fn resume_editor(pane: &str) -> Vec<String> {
@@ -356,6 +356,10 @@ mod tests {
     fn decodes_editor_document_target() {
         assert_eq!(
             editor_document("shared", "edit-file-aGVsbG8ubWQ").as_deref(),
+            Some("hello.md")
+        );
+        assert_eq!(
+            editor_document("shared", "wiki-edit-aGVsbG8ubWQ").as_deref(),
             Some("hello.md")
         );
         assert_eq!(editor_document("frame", "edit-file-aGVsbG8ubWQ"), None);

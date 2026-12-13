@@ -24,5 +24,9 @@ edit-file-%: EDIT_PATH = $*
 edit-file-%: edit-force
 	@"$(ROOT)/target/release/panes" edit nvim
 
+wiki-edit-%: EDIT_PATH = $*
+wiki-edit-%: edit-force
+	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/graphwiki/Makefile" wiki-edit
+
 subagent-%: edit-force
 	@exec "$(ROOT)/target/release/panes" subagent-run "$*"

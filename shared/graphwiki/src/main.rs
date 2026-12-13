@@ -89,6 +89,9 @@ fn execute() -> graphwiki::Result<()> {
         print!("{USAGE}");
         return Ok(());
     }
+    if args == ["edit"] {
+        return graphwiki::viewer::edit_from_env();
+    }
     let (operation, root, argument) = resolve_args(&args)?;
     if operation == "browse" {
         return graphwiki::viewer::run(Path::new(&root));

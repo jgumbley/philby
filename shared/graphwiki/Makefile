@@ -28,11 +28,11 @@ help:
 	@echo 'wiki-browse GRAPH_ROOT=path — terminal browser with clickable links'
 	@echo 'lint — formatting and Clippy; test — tests; ci — lint, test, and build'
 
-.PHONY: wiki-browse wiki-pane-view update-lock
+.PHONY: wiki-browse wiki-edit wiki-pane-view update-lock
 $(BIN): $(RUST_SOURCES)
 	@$(CARGO) build --locked --release --quiet --manifest-path "$(MODULE)/Cargo.toml"
 
-wiki-context wiki-publish wiki-index wiki-lint wiki-journal wiki-browse: $(BIN)
+wiki-context wiki-publish wiki-index wiki-lint wiki-journal wiki-browse wiki-edit: $(BIN)
 	@"$(BIN)" $(@:wiki-%=%)
 
 wiki-pane-view:
