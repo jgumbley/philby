@@ -260,7 +260,10 @@ fn appearance(cell: &Cell, document: &Document, selected: Option<usize>) -> Look
 }
 
 fn link_look(document: &Document, link: usize, active: bool) -> Look {
-    if matches!(document.links.get(link), Some(Target::Make(_))) {
+    if matches!(
+        document.links.get(link),
+        Some(Target::Make(_) | Target::Frame(_))
+    ) {
         return button_look(active);
     }
     if active {

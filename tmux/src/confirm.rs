@@ -73,7 +73,7 @@ fn render(title: &str, yes: bool) -> Result<(), String> {
     lines.push(String::new());
     lines.push(buttons);
     lines.push(String::new());
-    lines.push("←/→ select   Enter confirm   Esc cancel".into());
+    lines.push("←/→ select   Enter / Ctrl+C confirm   Esc cancel".into());
     let top_pad = height.saturating_sub(lines.len()) / 2;
 
     let mut stdout = io::stdout();
@@ -124,7 +124,10 @@ pub fn confirm(title: &str) -> Result<bool, String> {
                 ..
             }) if kind != KeyEventKind::Release => match code {
                 KeyCode::Esc => return Ok(false),
-                KeyCode::Char('c' | 'd') if modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    return Ok(true);
+                }
+                KeyCode::Char('d') if modifiers.contains(KeyModifiers::CONTROL) => {
                     return Ok(false);
                 }
                 KeyCode::Enter => return Ok(yes),

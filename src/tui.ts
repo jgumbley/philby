@@ -13,6 +13,14 @@ const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
 const toolIcons:Record<string,string>={bash:'⚡',read:'📖',write:'✍️',edit:'✏️',show_image:'🖼️'};
 const imageCache=new Map<string,{key:string;lines:string[]}>();
 const panesBin=fileURLToPath(new URL('../../target/release/panes',import.meta.url));
+function setTmuxWorking(working:boolean) {
+  if(!process.env.TMUX || !process.env.TMUX_PANE) return;
+  const pane=process.env.TMUX_PANE;
+  const args=working
+    ? ['set-option','-w','-t',pane,'@philby_working','1',';','if-shell','-t',pane,'-F','#{session_attached}','refresh-client -S']
+    : ['set-option','-wu','-t',pane,'@philby_working',';','if-shell','-t',pane,'-F','#{session_attached}','refresh-client -S'];
+  execFileSync('tmux',args,{stdio:'ignore'});
+}
 function tmuxDepth():number {
   if(!process.env.TMUX) return 0;
   try {
@@ -76,7 +84,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   const editor=new Editor(tui,{borderColor:dim,selectList:selectTheme});
   const input=new Container();input.addChild(editor);
   tui.addChild(header);tui.addChild(history);tui.addChild(activity);tui.addChild(info);tui.addChild(input);tui.setFocus(editor);
-  let expanded=false;let panel='';let confirming=false;let quitting=false;
+  let expanded=false;let panel='';let confirming=false;let quitting=false;let working=false;
   let loader:Loader|undefined;let startedAt=0;
   let modelPicker:ModelSelectorComponent|undefined;let selectingModel=false;
   const state=await frame.conversation.watch(ctx);
@@ -108,6 +116,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     }
     }
     const live=state.value.docs[LiveDoc.definition.kind] as LiveState | undefined;
+    const nextWorking=Boolean(live?.run);
+    if(nextWorking!==working) {working=nextWorking;setTmuxWorking(working);}
     if(live?.run) {
       if(!loader) {
         startedAt=performance.now();
@@ -204,6 +214,6 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(matchesKey(data,'escape')) {void frame.operation({op:'stop'}).catch(frame.onError);return {consume:true};}
     if(matchesKey(data,'ctrl+c') || matchesKey(data,'ctrl+d')) {void frame.close().catch(frame.onError);return {consume:true};}
   });
-  frame.onClose=()=>{modelPicker?.dispose();loader?.stop();clearInterval(timer);void state.stop();if(!confirming) tui.stop();};
+  frame.onClose=()=>{if(working){working=false;setTmuxWorking(false);}modelPicker?.dispose();loader?.stop();clearInterval(timer);void state.stop();if(!confirming) tui.stop();};
   tui.start();render();
 }

@@ -53,6 +53,20 @@ fn load(root: &Path) -> Result<Graph> {
     Ok(graph)
 }
 
+fn outcome(result: Result<String>) -> String {
+    match result {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+fn link_notice(target: &Target) -> String {
+    match target {
+        Target::Web(url) => format!("🌐 Ctrl+click to open source: {url}"),
+        Target::Missing(target) => format!("⚠️ Unresolved link: {target}"),
+        _ => String::new(),
+    }
+}
+
 fn next_event() -> std::io::Result<Option<Event>> {
     loop {
         let input = next_input()?;
@@ -263,6 +277,16 @@ impl Viewer {
             .action(page, name)
     }
 
+    fn send_action(&self, name: &str) -> Result<String> {
+        let page = self.current_page().ok_or("Open a page to run a target.")?;
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or("Open the wiki in a Philby frame to run a target.")?;
+        editor.send_action(page, name)?;
+        Ok(format!("📡 Sent {name} to frame"))
+    }
+
     fn activate(&mut self, link: Option<usize>, document: &Document) {
         if let Some(target) = link.and_then(|i| document.links.get(i)) {
             self.follow(target);
@@ -270,14 +294,20 @@ impl Viewer {
     }
 
     fn follow(&mut self, target: &Target) {
-        match target {
-            Target::Page(key) => self.navigate(Location {
+        if let Target::Page(key) = target {
+            return self.navigate(Location {
                 page: Some(key.clone()),
                 ..Location::default()
-            }),
-            Target::Make(name) => self.message = self.action(name).err().unwrap_or_default(),
-            Target::Web(url) => self.message = format!("🌐 Ctrl+click to open source: {url}"),
-            Target::Missing(target) => self.message = format!("⚠️ Unresolved link: {target}"),
+            });
+        }
+        self.message = self.target_message(target);
+    }
+
+    fn target_message(&self, target: &Target) -> String {
+        match target {
+            Target::Make(name) => self.action(name).err().unwrap_or_default(),
+            Target::Frame(name) => outcome(self.send_action(name)),
+            _ => link_notice(target),
         }
     }
 

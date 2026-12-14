@@ -352,6 +352,16 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
       assert.match(await label(review),/fg=#4FC1FF.*📡.*review/i);
       assert.match(await label(monitor.pane),/fg=#C3A6FF.*🖥.*monitor/i);
     }
+    await tmux('set-option','-w','-t',review,'@philby_working','1');
+    for(const format of ['window-status-format','window-status-current-format']) {
+      const label=(pane:string)=>tmux('display-message','-p','-t',pane,`#{E:${format}}`);
+      assert.match(await label(review),/fg=#4FC1FF.*🕵.*review/i);
+    }
+    await tmux('set-option','-wu','-t',review,'@philby_working');
+    for(const format of ['window-status-format','window-status-current-format']) {
+      const label=(pane:string)=>tmux('display-message','-p','-t',pane,`#{E:${format}}`);
+      assert.match(await label(review),/fg=#4FC1FF.*📡.*review/i);
+    }
     await until(async()=>log(other.log).includes('FIRST-review'));
     await tmux('select-pane','-t',monitor.pane,'-T','a program changed its title');
     assert.equal((await tmux('display-message','-p','-t',monitor.pane,'#{window_name}')).trim(),'monitor');
@@ -491,7 +501,8 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await confirm(firefox,'Kill pane firefox?');
     await until(async()=>!(await viewIds()).includes(firefox));
     assert.ok((await viewIds()).includes(chrome));
-    await confirm(chrome,'Kill pane chrome?');
+    await prompt(chrome,'Kill pane chrome?');
+    terminal.stdin!.write('\x03');
     await until(async()=>!(await viewIds()).includes(chrome));
     const orphan=await start('neighbor','orphan');
     const shell=(await tmux('new-window','-dP','-F','#{pane_id}','-t','philby:','-n','shell','sleep','120')).trim();

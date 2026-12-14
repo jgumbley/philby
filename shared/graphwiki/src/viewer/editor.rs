@@ -15,6 +15,7 @@ const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw
 pub struct FrameEditor {
     frame: PathBuf,
     makefile: PathBuf,
+    panes: PathBuf,
 }
 
 fn named(value: &str) -> bool {
@@ -28,22 +29,29 @@ fn action_page(page: &str) -> bool {
     named(page) && !page.contains("..") && !page.ends_with('.')
 }
 
-fn action_target(page: &str, name: &str) -> Result<String> {
+fn validate_action(page: &str, name: &str) -> Result<()> {
     if !named(name) || name.starts_with(['-', '.']) {
         return Err("Supply a named Make target".into());
     }
     if !action_page(page) {
         return Err("Action requires a simple page filename".into());
     }
+    Ok(())
+}
+
+fn action_target(page: &str, name: &str) -> Result<String> {
+    validate_action(page, name)?;
     Ok(format!("wiki-action-{page}..{name}"))
 }
 
 impl FrameEditor {
     pub fn from_env() -> Option<Self> {
         let id = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty())?;
+        let root = PathBuf::from(env::var_os("PHILBY_ROOT")?);
         Some(Self {
             frame: PathBuf::from(env::var_os("PHILBY_FRAMES_DIR")?).join(id),
-            makefile: PathBuf::from(env::var_os("PHILBY_ROOT")?).join("shared/Makefile"),
+            makefile: root.join("shared/Makefile"),
+            panes: root.join("target/release/panes"),
         })
     }
 
@@ -61,6 +69,12 @@ impl FrameEditor {
         let target = action_target(&page.name, name)?;
         let pane = wiki_pane("action", &format!("{name}-{}", page.name), &target);
         self.launch(&pane, &target)
+    }
+
+    pub fn send_action(&self, page: &Page, name: &str) -> Result<()> {
+        validate_action(&page.name, name)?;
+        send_input_with(&self.panes, &action_prompt(page, name))?;
+        focus_frame()
     }
 
     fn launch(&self, pane: &str, target: &str) -> Result<()> {
@@ -198,6 +212,28 @@ fn diff_result(output: std::process::Output) -> Result<Option<String>> {
     }
 }
 
+fn focus_frame() -> Result<()> {
+    let Some(frame) = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    if env::var_os("TMUX").is_some() {
+        let _ = Command::new("tmux")
+            .args(["select-window", "-t"])
+            .arg(frame)
+            .status();
+    }
+    Ok(())
+}
+
+fn action_prompt(page: &Page, name: &str) -> String {
+    format!(
+        "Wiki action `{name}` triggered from `{}` (`PAGE={}`): run `make {name} PAGE={}` and display the resulting single image inline in this frame with `show_image`.",
+        page.path(),
+        page.name,
+        page.name
+    )
+}
+
 fn edit_diff_prompt(label: &str, diff: &str) -> String {
     format!(
         "Edited wiki page `{label}`:\n\n```diff\n{}\n```\n\nPlease review this diff and suggest any improvements, follow-ups, or related wiki updates.",
@@ -218,15 +254,18 @@ fn finish_input(mut child: std::process::Child, content: &str) -> Result<()> {
         .ok_or_else(|| format!("Frame notification failed ({status})"))
 }
 
-fn send_frame_input(content: &str) -> Result<()> {
-    let root = env::var_os("PHILBY_ROOT").ok_or("Missing PHILBY_ROOT")?;
-    let panes = PathBuf::from(root).join("target/release/panes");
+fn send_input_with(panes: &Path, content: &str) -> Result<()> {
     let child = Command::new(panes)
         .arg("input")
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Could not notify frame: {error}"))?;
     finish_input(child, content)
+}
+
+fn send_frame_input(content: &str) -> Result<()> {
+    let root = env::var_os("PHILBY_ROOT").ok_or("Missing PHILBY_ROOT")?;
+    send_input_with(&PathBuf::from(root).join("target/release/panes"), content)
 }
 
 fn wiki_pane(kind: &str, label: &str, identity: &str) -> String {
@@ -339,6 +378,7 @@ mod tests {
         let editor = FrameEditor {
             frame: frame.path().to_owned(),
             makefile: frame.path().join("launcher.mk"),
+            panes: frame.path().join("panes"),
         };
         let panes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../panes/Makefile");
         fs::write(
@@ -378,6 +418,7 @@ mod tests {
         let editor = FrameEditor {
             frame: frame.path().to_owned(),
             makefile: frame.path().join("Makefile"),
+            panes: frame.path().join("panes"),
         };
         fs::write(
             &editor.makefile,
@@ -427,5 +468,36 @@ mod tests {
         let prompt = edit_diff_prompt("wiki/pages/note.md", &diff);
         assert!(prompt.contains("wiki/pages/note.md"));
         assert!(prompt.contains("```diff"));
+    }
+
+    #[test]
+    fn frame_actions_send_input_back_to_the_frame_without_opening_a_pane() {
+        let frame = tempfile::tempdir().unwrap();
+        let panes = frame.path().join("panes");
+        let captured = frame.path().join("input.txt");
+        fs::write(
+            &panes,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = input ] && cat > '{}'\n",
+                captured.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&panes, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let editor = FrameEditor {
+            frame: frame.path().to_owned(),
+            makefile: frame.path().join("missing.mk"),
+            panes,
+        };
+        let page = Page::parse("pages", "moment-bank-repose".into(), String::new()).unwrap();
+        editor.send_action(&page, "moment-baku").unwrap();
+        let text = fs::read_to_string(captured).unwrap();
+        assert!(text.contains("make moment-baku PAGE=moment-bank-repose"));
+        assert!(text.contains("show_image"));
+        assert!(editor.send_action(&page, "../bad").is_err());
     }
 }

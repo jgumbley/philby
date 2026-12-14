@@ -8,6 +8,7 @@ pub enum Target {
     Page(String),
     Web(String),
     Make(String),
+    Frame(String),
     Missing(String),
 }
 
@@ -385,7 +386,7 @@ impl<'a> Markdown<'a> {
     fn start_action(&mut self, mark: Mark) {
         if matches!(
             mark.link.map(|i| &self.document.links[i]),
-            Some(Target::Make(_))
+            Some(Target::Make(_) | Target::Frame(_))
         ) {
             self.document.append(" ⚡ ", mark);
         }
@@ -395,7 +396,9 @@ impl<'a> Markdown<'a> {
         if *tag != TagEnd::Link {
             return;
         }
-        if let Some(Target::Make(name)) = mark.link.map(|i| &self.document.links[i]) {
+        if let Some(Target::Make(name) | Target::Frame(name)) =
+            mark.link.map(|i| &self.document.links[i])
+        {
             self.document.append(&format!(" · {name} "), mark);
         }
     }
@@ -461,12 +464,20 @@ fn heading(level: HeadingLevel) -> Style {
     [Style::Heading1, Style::Heading2, Style::Heading3][(level as usize).min(3) - 1]
 }
 
-fn resolve(graph: &Graph, page: &Page, kind: LinkType, target: &str) -> Target {
+fn scheme_target(target: &str) -> Option<Target> {
     if let Some(name) = target.strip_prefix("make:") {
-        return Target::Make(name.into());
+        return Some(Target::Make(name.into()));
     }
-    if target.starts_with("https://") || target.starts_with("http://") {
-        return Target::Web(target.into());
+    if let Some(name) = target.strip_prefix("frame:") {
+        return Some(Target::Frame(name.into()));
+    }
+    (target.starts_with("https://") || target.starts_with("http://"))
+        .then(|| Target::Web(target.into()))
+}
+
+fn resolve(graph: &Graph, page: &Page, kind: LinkType, target: &str) -> Target {
+    if let Some(action) = scheme_target(target) {
+        return action;
     }
     let resolved = if matches!(kind, LinkType::WikiLink { .. }) {
         graph.resolve(target)
@@ -531,7 +542,7 @@ mod tests {
         let page = Page::parse(
             "pages",
             "scene".into(),
-            "launch:: [Play](make:moment-open)\n\n[Check](make:test)".into(),
+            "launch:: [Play](make:moment-open) · [Rehearse](frame:moment-baku)\n\n[Check](make:test)".into(),
         )
         .unwrap();
         let doc = Document::article(&graph(), &page, 80);
@@ -539,10 +550,12 @@ mod tests {
             doc.links,
             [
                 Target::Make("moment-open".into()),
+                Target::Frame("moment-baku".into()),
                 Target::Make("test".into())
             ]
         );
-        assert!(lines(&doc).contains(&"launch   ⚡ Play · moment-open ".into()));
+        assert!(lines(&doc)
+            .contains(&"launch   ⚡ Play · moment-open  ·  ⚡ Rehearse · moment-baku ".into()));
     }
 
     #[test]
