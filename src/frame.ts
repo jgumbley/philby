@@ -15,7 +15,7 @@ import { modelReference, type ModelReference } from './providers.js';
 import { harnessSettings, modelThinkingLevel } from './settings.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { frameContext } from './frame-context.js';
-import { FrameSettingsWriteError, readFrameSettings, resolveToolSources, writeFrameSettings, type FrameSettings } from './frame-config.js';
+import { FrameSettingsWriteError, readFrameSettings, resolveLayers, resolveToolSources, writeFrameSettings, type FrameSettings } from './frame-config.js';
 import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
 const sharedMakefilePath=join(root,'shared','Makefile');
@@ -49,12 +49,22 @@ function frameConfiguration(id:string,models:Models,frameSettings:FrameSettings,
   const directory=paths(id).tools;
   const selected=models.getModel(frameSettings.model.provider,frameSettings.model.modelId);
   if(!selected) throw Error(`Configured frame model unavailable: ${frameSettings.model.provider}/${frameSettings.model.modelId}`);
+  const layers=resolveLayers(frameSettings.layers).map(layer=>({
+    ...layer,
+    guidance:layer.guidancePath ? readFileSync(layer.guidancePath,'utf8').trim() : '',
+    makefile:readFileSync(layer.makefilePath,'utf8')
+  }));
+  const layerMakefiles=new Set(layers.map(layer=>layer.makefilePath));
   return {
     frameSettings,
-    guidance:['AGENTS.md','FRAME.md'].map(name=>readFileSync(join(root,name),'utf8').trim()).join('\n\n'),
+    guidance:[
+      ...['AGENTS.md','FRAME.md'].map(name=>readFileSync(join(root,name),'utf8').trim()),
+      ...layers.map(layer=>layer.guidance).filter(Boolean)
+    ].join('\n\n'),
     scope:readFileSync(join(directory,'SCOPE.md'),'utf8').trim(),
     sharedMakefile:readFileSync(sharedMakefilePath,'utf8'),
-    sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==sharedMakefilePath),
+    layerMakefiles:layers.map(layer=>`<${layer.name}-makefile path="${layer.makefilePath}">\n${layer.makefile}\n</${layer.name}-makefile>`).join('\n\n'),
+    sources:resolveToolSources(directory,frameSettings.toolSources).filter(path=>path!==sharedMakefilePath && !layerMakefiles.has(path)),
     settings:harnessSettings(),
     thinkingLevel:frameSettings.thinkingLevel ?? modelThinkingLevel(selected) ?? null,
     shellEnv:environment ?? frameEnvironment(directory,id,framesRoot)
@@ -142,6 +152,7 @@ export class Frame {
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
         section('shared-makefile', () => p.configuration.sharedMakefile),
+        section('layer-makefiles', () => p.configuration.layerMakefiles || undefined,{tag:false}),
         section('tool-sources', () => p.configuration.sources.length ? `Make sources to read on demand:\n${p.configuration.sources.join('\n')}` : undefined)
       ]}));
       p.harness = await Harness.open(await openNodeSqliteStorage(database), {models, registry, settings: () => p.configuration.settings, env: () => p.env, onReport:e => p.onError(e.error)}, ctx);

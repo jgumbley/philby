@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { framesRoot, validateFrameId, locked, paths } from './store.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
-import { readFrameSettings, resolveToolSources } from './frame-config.js';
+import { readFrameSettings, resolveLayers, resolveToolSources } from './frame-config.js';
 import { request, running } from './ipc.js';
 import { loginProvider } from './login.js';
 import { validateModel } from './models.js';
@@ -66,6 +66,7 @@ async function main() {
     frameEnvironment(paths(id).tools,id,framesRoot);
     const settings=readFrameSettings(paths(id).tools);
     if(!settings) throw Error('Missing .state/settings.json');
+    resolveLayers(settings.layers);
     resolveToolSources(paths(id).tools,settings.toolSources);
     console.log(`Frame ${id} configuration valid.`);return;
   }

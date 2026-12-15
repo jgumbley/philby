@@ -10,7 +10,9 @@ import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall, type Tr
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { AgentDoc, InboxDoc, type SubmissionDraft, type Tx } from '@earendil-works/pi-durable';
-const directory=mkdtempSync(join(tmpdir(),'philby-test-'));
+const workspace=mkdtempSync(join(tmpdir(),'philby-test-'));
+const directory=join(workspace,'philby');
+mkdirSync(directory,{recursive:true});
 process.env.PHILBY_ROOT=directory;process.env.PHILBY_FRAMES_DIR=join(directory,'frames');
 cpSync(new URL('../../.env.schema',import.meta.url),join(directory,'.env.schema'));
 const agentRules=readFileSync(new URL('../../AGENTS.md',import.meta.url),'utf8').trim();
@@ -507,6 +509,95 @@ test('reopening with selected sources adds only their current references',async(
     assert.doesNotMatch(systems[1],/shared-tool/);
   }finally{await p.close();}
 });
+test('layers hoist guidance and Makefile into context across compaction, reopening and resets',async()=>{
+  const storyboard=join(workspace,'eeadwig','storyboard');
+  const bare=join(workspace,'eeadwig','bare');
+  mkdirSync(storyboard,{recursive:true});
+  mkdirSync(bare,{recursive:true});
+  const storyboardMake=join(storyboard,'Makefile');
+  const bareMake=join(bare,'Makefile');
+  writeFileSync(storyboardMake,'storyboard-shot:\n\t@echo rendered > shot-result\n');
+  writeFileSync(join(storyboard,'storyboard.md'),'Storyboard layer guidance v1.\n');
+  writeFileSync(bareMake,'bare-target:\n\t@true\n');
+  const name='layered-context',tools=prepare(name).tools;
+  const local=join(tools,'extra.mk');
+  writeFileSync(local,'extra:\n\t@true\n');
+  writeFrameSettings(tools,{model,layers:['../eeadwig/storyboard','../eeadwig/bare'],toolSources:['frame/extra.mk']});
+  const systems:string[]=[];
+  const capture=async(context:TranscriptContext)=>{
+    systems.push((await providerRequest(context)).system);
+    return fauxAssistantMessage('done');
+  };
+  const f=fixture([
+    async context=>{
+      systems.push((await providerRequest(context)).system);
+      return fauxAssistantMessage([fauxToolCall('bash',{command:`make -f '${storyboardMake}' storyboard-shot`})],{stopReason:'toolUse'});
+    },
+    capture,
+    fauxAssistantMessage('older history summarized'),
+    capture,
+    capture,
+    capture,
+    capture
+  ]);
+  let p=await Frame.open(name,f.models,model);
+  const submit=async(content:string)=>{
+    const result=await (await p.conversation.submit({type:'input',content},ctx)).wait(ctx);
+    assert.equal(result.status,'done',JSON.stringify(result));
+  };
+  try {
+    const lint=await runCli('frame-config-lint',{id:name});
+    assert.equal(lint.code,0,lint.stderr);
+    await submit('render storyboard');
+    assert.equal(readFileSync(join(tools,'shot-result'),'utf8'),'rendered\n');
+    for(const content of ['old-history','recent history '.repeat(10000)]) {
+      await p.conversation.submit({type:'write',entry:{kind:'fixture',model:[{role:'user',content,timestamp:Date.now()}]}},ctx);
+    }
+    const compactTask=await p.conversation.compact(undefined,ctx);
+    await p.harness.waitForTask(compactTask,ctx);
+    await submit('after compaction');
+    for(const system of [systems[0],systems[2]]) {
+      assertPromptOrder(
+        system,
+        agentRules,
+        guidance,
+        'Storyboard layer guidance v1.',
+        defaultScope.trim(),
+        sharedMakefile.trim(),
+        `<storyboard-makefile path="${storyboardMake}">\nstoryboard-shot:\n\t@echo rendered > shot-result\n\n</storyboard-makefile>`,
+        `<bare-makefile path="${bareMake}">\nbare-target:\n\t@true\n\n</bare-makefile>`,
+        local
+      );
+    }
+    writeFileSync(join(storyboard,'storyboard.md'),'Storyboard layer guidance v2.\n');
+    writeFileSync(storyboardMake,'storyboard-v2:\n\t@true\n');
+    await p.close();
+    p=await Frame.open(name,f.models,model);
+    await submit('after reopen');
+    assertPromptOrder(
+      systems[3],
+      agentRules,
+      guidance,
+      'Storyboard layer guidance v2.',
+      defaultScope.trim(),
+      sharedMakefile.trim(),
+      `<storyboard-makefile path="${storyboardMake}">\nstoryboard-v2:\n\t@true\n\n</storyboard-makefile>`,
+      local
+    );
+    assert.doesNotMatch(systems[3],/Storyboard layer guidance v1\.|storyboard-shot:/);
+    writeFrameSettings(tools,{model,layers:['../eeadwig/bare']});
+    await p.operation({op:'new'});
+    await submit('after new with bare only');
+    assertPromptOrder(systems[4],agentRules,guidance,defaultScope.trim(),sharedMakefile.trim(),`<bare-makefile path="${bareMake}">`);
+    assert.doesNotMatch(systems[4],/Storyboard layer guidance|storyboard-makefile|<tool-sources>/);
+    writeFrameSettings(tools,{model});
+    await p.close();
+    p=await Frame.open(name,f.models,model);
+    await submit('after removing layers');
+    assertPromptOrder(systems[5],agentRules,guidance,defaultScope.trim(),sharedMakefile.trim());
+    assert.doesNotMatch(systems[5],/bare-makefile|storyboard-makefile|Storyboard layer guidance/);
+  }finally{await p.close();}
+});
 test('reopening an older frame puts agent rules before the existing frame sections',async()=>{
   const f=fixture([async context=>{
     const {system}=await providerRequest(context);
@@ -584,7 +675,10 @@ test('model and thinking selection preserve opt-ins across reopening',async()=>{
   const provider=fauxProvider({provider:'test',models:[{id:model.modelId,reasoning:true},{id:alternate.modelId,reasoning:true}]});
   const models=createModels();models.setProvider(provider.provider);
   const tools=prepare(name).tools;
-  const optIns={toolSources:['frame/Makefile']};
+  const optIns={layers:['../eeadwig/selection-layer'],toolSources:['frame/Makefile']};
+  const selectionLayer=join(workspace,'eeadwig','selection-layer');
+  mkdirSync(selectionLayer,{recursive:true});
+  writeFileSync(join(selectionLayer,'Makefile'),'selection-target:\n\t@true\n');
   writeFrameSettings(tools,{model,...optIns});
   const frame=await Frame.open(name,models,model);
   const id=frame.conversation.id;
@@ -748,6 +842,7 @@ test('new validates configuration before clearing history or the current environ
     const invalid=[
       {file:settingsFile,content:JSON.stringify({model:'invalid'}),error:/Invalid frame settings/},
       {file:settingsFile,content:JSON.stringify({model:'missing/model'}),error:/model unavailable/},
+      {file:settingsFile,content:JSON.stringify({model:'test/test',layers:['../eeadwig/missing']}),error:/Layer directory is missing/},
       {file:settingsFile,content:JSON.stringify({model:'test/test',toolSources:['frame/missing.mk']}),error:/file is missing/},
       {file:join(tools,'.env.schema'),content:'# @defaultRequired=true\n\nRELOAD_REQUIRED=\n',error:/Varlock configuration is invalid/}
     ];
@@ -969,4 +1064,4 @@ test('listen surfaces build failure without writing to the conversation and comm
     await p.close();
   }
 });
-test.after(()=>rmSync(directory,{recursive:true,force:true}));
+test.after(()=>rmSync(workspace,{recursive:true,force:true}));

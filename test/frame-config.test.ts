@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-const directory=mkdtempSync(join(tmpdir(),'philby-frame-config-'));
+const workspace=mkdtempSync(join(tmpdir(),'philby-frame-config-'));
+const directory=join(workspace,'philby');
 process.env.PHILBY_ROOT=directory;
-mkdirSync(join(directory,'shared'));
+mkdirSync(join(directory,'shared'),{recursive:true});
 writeFileSync(join(directory,'.env.schema'),'# @defaultRequired=false\n');
-const {frameSettingsPath,readFrameSettings,writeFrameSettings,resolveToolSources}=await import('../src/frame-config.js');
+const {frameSettingsPath,readFrameSettings,writeFrameSettings,resolveLayers,resolveToolSources}=await import('../src/frame-config.js');
 const model={provider:'test',modelId:'owner/model'};
 
 function frame(name:string) {
@@ -56,6 +57,56 @@ test('frame settings round-trip selected sources when the model is updated',()=>
   }
 });
 
+test('frame settings round-trip and resolve relative tool layers',()=>{
+  const path=frame('layer-selections');
+  const file=frameSettingsPath(path);
+  const storyboard=join(workspace,'eeadwig','storyboard');
+  const bare=join(workspace,'eeadwig','bare');
+  mkdirSync(storyboard,{recursive:true});
+  mkdirSync(bare,{recursive:true});
+  writeFileSync(join(storyboard,'Makefile'),'storyboard-render:\n\t@true\n');
+  writeFileSync(join(storyboard,'storyboard.md'),'Storyboard guidance\n');
+  writeFileSync(join(bare,'Makefile'),'bare-run:\n\t@true\n');
+  writeFileSync(file,JSON.stringify({
+    model:'test/owner/model',
+    layers:['../eeadwig/storyboard','../eeadwig/bare','../eeadwig/storyboard']
+  }));
+  const settings=readFrameSettings(path)!;
+  assert.deepEqual(settings,{model,layers:['../eeadwig/storyboard','../eeadwig/bare']});
+  assert.deepEqual(resolveLayers([...settings.layers!,'shared/../../eeadwig/storyboard']),[
+    {name:'storyboard',directory:storyboard,makefilePath:join(storyboard,'Makefile'),guidancePath:join(storyboard,'storyboard.md')},
+    {name:'bare',directory:bare,makefilePath:join(bare,'Makefile')}
+  ]);
+  const updated={...settings,model:{provider:'other',modelId:'another'}};
+  writeFrameSettings(path,updated);
+  assert.deepEqual(readFrameSettings(path),updated);
+  const duplicate=join(workspace,'other','storyboard');
+  mkdirSync(duplicate,{recursive:true});
+  writeFileSync(join(duplicate,'Makefile'),'');
+  assert.throws(()=>resolveLayers(['../eeadwig/storyboard','../other/storyboard']),/Duplicate layer name: storyboard/);
+  const brokenGuidance=join(workspace,'eeadwig','broken');
+  mkdirSync(join(brokenGuidance,'broken.md'),{recursive:true});
+  writeFileSync(join(brokenGuidance,'Makefile'),'');
+  assert.throws(()=>resolveLayers(['../eeadwig/broken']),/Layer guidance is not a file/);
+  const missingMakefile=join(workspace,'eeadwig','nomake');
+  mkdirSync(missingMakefile,{recursive:true});
+  assert.throws(()=>resolveLayers(['../eeadwig/nomake']),/Layer Makefile is missing/);
+  writeFileSync(join(directory,'shared','Makefile'),'');
+  for(const invalid of [
+    '',
+    '/wip/eeadwig/storyboard',
+    '../eeadwig/storyboard/',
+    './storyboard',
+    'shared/..',
+    'shared',
+    'frame',
+    '../eeadwig/BadName',
+    '../eeadwig/missing'
+  ]) {
+    assert.throws(()=>resolveLayers([invalid]),/layers|Layer|layer/);
+  }
+});
+
 test('invalid updates preserve the previous settings file',()=>{
   const path=frame('invalid-update');
   const file=frameSettingsPath(path);
@@ -78,6 +129,8 @@ test('present malformed frame settings fail instead of becoming a missing file',
     JSON.stringify({model:'secret-invalid-marker'}),
     JSON.stringify({model:'test/model',thinkingLevel:'unknown'}),
     JSON.stringify({model:'test/model',memory:true}),
+    JSON.stringify({model:'test/model',layers:'../eeadwig/storyboard'}),
+    JSON.stringify({model:'test/model',layers:['']}),
     JSON.stringify({model:'test/model',toolSources:'shared/Makefile'}),
     JSON.stringify({model:'test/model',unrecognized:'secret-marker'}),
     '{invalid',
@@ -96,4 +149,4 @@ test('saved frame settings ignore ambient overrides and tool environment files',
   assert.equal(readFileSync(join(path,'.env'),'utf8'),toolSource);
 });
 
-test.after(()=>rmSync(directory,{recursive:true,force:true}));
+test.after(()=>rmSync(workspace,{recursive:true,force:true}));
