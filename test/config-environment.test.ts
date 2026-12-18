@@ -49,8 +49,15 @@ test('instance and relocated frame configuration preserve native layering and in
   assert.equal(resolved.PHILBY_FRAME,'one');
   assert.equal(resolved.PHILBY_FRAMES_DIR,f.frames);
   assert.equal(resolved.PI_CODING_AGENT_DIR,join(f.root,'.pi','agent'));
-  const override=result(frame(f.one,'one',f.frames),{...f.env,FIXTURE_MODEL:'provider/invocation'});
+  assert.equal(resolved.CODE_TARGET,undefined);
+  const override=result(frame(f.one,'one',f.frames),{...f.env,FIXTURE_MODEL:'provider/invocation',CODE_TARGET:'/ambient/repo'});
   assert.equal(override.FIXTURE_MODEL,'provider/invocation');
+  assert.equal(override.CODE_TARGET,undefined);
+  writeFileSync(join(f.one,'.env.schema'),'# @defaultRequired=true\n# @defaultSensitive=true\n\n# @optional @sensitive=false @type=string\nCODE_TARGET=\n');
+  assert.equal(result(frame(f.one,'one',f.frames),f.env).CODE_TARGET,undefined);
+  writeFileSync(join(f.one,'.env'),'FIXTURE_MODEL=provider/one\nONE_ONLY=private-one\nCODE_TARGET=/target/repo\n');
+  assert.equal(result(frame(f.one,'one',f.frames),f.env).CODE_TARGET,'/target/repo');
+  assert.equal(result(frame(f.two,'two',f.frames),result(frame(f.one,'one',f.frames),f.env)).CODE_TARGET,undefined);
 });
 
 test('frame schemas validate inherited requirements and their own stronger overrides together',t=>{

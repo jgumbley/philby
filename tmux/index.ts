@@ -28,18 +28,19 @@ function panesInteractive(args:string[]) {
 }
 const server=()=>process.env.PHILBY_TMUX_SOCKET || `philby-${shortHash(framesRoot,12)}`;
 const launchDirectory=()=>join(runtimeDir,`launch-${shortHash(server())}`);
-const environmentFiles=new Map<boolean,string>();
+const environmentFiles=new Map<string,string>();
 const quote=(s:string)=>`'${s.replaceAll("'", "'\\''")}'`;
-function envFile(owned:boolean) {
-  let file=environmentFiles.get(owned);
+function envFile(owned:boolean,sourceEnv?:NodeJS.ProcessEnv) {
+  const env:NodeJS.ProcessEnv={...(owned?(sourceEnv ?? process.env):invocationEnvironment),PHILBY_ROOT:root,PHILBY_FRAMES_DIR:framesRoot,PHILBY_TMUX_SOCKET:server(),PI_CODING_AGENT_DIR:piAgentDir};
+  for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete env[key];
+  if(!owned) delete env.PHILBY_FRAME;
+  const key=`${owned?'1':'0'}:${JSON.stringify(env)}`;
+  let file=environmentFiles.get(key);
   if(!file) {
-    const env:NodeJS.ProcessEnv={...(owned?process.env:invocationEnvironment),PHILBY_ROOT:root,PHILBY_FRAMES_DIR:framesRoot,PHILBY_TMUX_SOCKET:server(),PI_CODING_AGENT_DIR:piAgentDir};
-    for(const key of ['id','MAKEFLAGS','MAKEOVERRIDES','MFLAGS','MAKELEVEL']) delete env[key];
-    if(!owned) delete env.PHILBY_FRAME;
     mkdirSync(launchDirectory(),{recursive:true,mode:0o700});
     file=join(launchDirectory(),`${randomUUID()}.json`);
     writeFileSync(file,JSON.stringify(env),{flag:'wx',mode:0o600});
-    environmentFiles.set(owned,file);
+    environmentFiles.set(key,file);
   }
   return file;
 }
@@ -61,6 +62,9 @@ export async function openSelector() {
 export function openShell() {
   panes(['open-shell',server(),root]);
 }
+export function focusPane(pane:string) {
+  panes(['focus-pane',server(),root,pane]);
+}
 export function showEditorPane(pane:string,label:string) {
   panes(['show-editor-pane',server(),root,pane,label]);
 }
@@ -68,9 +72,9 @@ export function listFramePanes(id:string) {
   validateFrameId(id);
   return JSON.parse(panes(['list-frame-panes',server(),root,id])) as {name:string;window:string;pane:string;target:string;source:string;log:string | null}[];
 }
-export function startPane(id:string,name:string,target:string,source:PaneSource='frame',logging?:boolean) {
+export function startPane(id:string,name:string,target:string,source:PaneSource='frame',logging?:boolean,environment?:NodeJS.ProcessEnv) {
   return JSON.parse(panes(['start-pane'],JSON.stringify({
-    server:server(),root,frames_root:framesRoot,id,name,target,source,logging:logging ?? null,env_file:envFile(true)
+    server:server(),root,frames_root:framesRoot,id,name,target,source,logging:logging ?? null,env_file:envFile(true,environment)
   }))) as {name:string;pane:string;log:string | null;started:boolean};
 }
 export async function stopPane(id:string,name:string) {

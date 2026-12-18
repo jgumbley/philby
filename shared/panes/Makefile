@@ -13,8 +13,7 @@ endif
 wiki-pane-view:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/graphwiki/Makefile" $@
 git-view:
-	@test -e .git || { echo 'This frame has no Git repository' >&2; exit 1; }
-	@exec lazygit
+	@exec "$(ROOT)/target/release/panes" git-view
 btop-view:
 	@exec btop
 

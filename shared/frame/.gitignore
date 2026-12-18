@@ -8,4 +8,9 @@
 /tmp/
 .venv/
 node_modules/
+.DS_Store
+*.sqlite
+*.sqlite-*
+*.db
 *.key
+*.pem

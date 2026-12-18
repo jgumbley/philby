@@ -125,7 +125,9 @@ fn run_pane(recipe: Recipe<'_>, channel: &str, started: &mut bool) -> Result<(),
         label,
         editor: file.is_some(),
         close_on_exit: source == "shared"
-            && (target == "listen-record" || target.starts_with("wiki-edit-")),
+            && (target == "listen-record"
+                || target == "git-view"
+                || target.starts_with("wiki-edit-")),
     };
     managed.run(channel, started)
 }

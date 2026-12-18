@@ -1,5 +1,4 @@
 import { DatabaseSync } from 'node:sqlite';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, writeFileSync, mkdtempSync, cpSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -38,7 +37,6 @@ export function prepare(id: string) {
     const staging=mkdtempSync(join(framesRoot,'.creating-'));
     try {
       cpSync(join(root,'shared','frame'),staging,{recursive:true});
-      execFileSync('git',['--git-dir=.git','init','--quiet'],{cwd:staging});
       renameSync(staging,p.tools);
     } finally {rmSync(staging,{recursive:true,force:true});}
   }

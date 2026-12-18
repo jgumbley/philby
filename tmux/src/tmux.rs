@@ -168,6 +168,16 @@ pub fn open_shell(server: &str, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn focus_pane(server: &str, root: &Path, pane: &str) -> Result<(), String> {
+    tmux(
+        server,
+        root,
+        &["select-window", "-t", pane, ";", "select-pane", "-t", pane],
+        false,
+    )?;
+    Ok(())
+}
+
 pub fn show_editor_pane(server: &str, root: &Path, pane: &str, label: &str) -> Result<(), String> {
     let resume = resume_editor(pane);
     let mut args = vec![

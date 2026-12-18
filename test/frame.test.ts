@@ -1064,4 +1064,28 @@ test('listen surfaces build failure without writing to the conversation and comm
     await p.close();
   }
 });
+test('git-commit appends commits passively to context without triggering a turn',async()=>{
+  const seen:string[][]=[];
+  const f=fixture([
+    async context=>{
+      seen.push(context.messages.filter(m=>m.role==='user').map(m=>String(m.content)));
+      return fauxAssistantMessage('acknowledged');
+    }
+  ]);
+  const p=await Frame.open('git-commit-context',f.models,model);
+  try {
+    assert.deepEqual(await p.operation({op:'git-commit',commits:[]}),{recorded:false});
+    assert.deepEqual(await p.operation({op:'git-commit',commits:['a1b2c3d Define frame scope']}),{recorded:true});
+    assert.deepEqual(await p.operation({op:'git-commit',repo:'/repo/target',commits:['d4e5f6a Add Makefile','9876543 Publish wiki']}),{recorded:true});
+    assert.equal(f.faux.state.callCount,0);
+    assert.equal((await (await p.conversation.submit({type:'input',content:'next step'},ctx)).wait(ctx)).status,'done');
+    assert.deepEqual(seen,[[
+      'User committed in /git: a1b2c3d Define frame scope',
+      'User committed in /git (/repo/target):\nd4e5f6a Add Makefile\n9876543 Publish wiki',
+      'next step'
+    ]]);
+  } finally {
+    await p.close();
+  }
+});
 test.after(()=>rmSync(workspace,{recursive:true,force:true}));

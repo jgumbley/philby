@@ -51,6 +51,7 @@ applyEnvironment(instanceEnvironment);
 export function frameEnvironment(directory:string,id:string,framesRoot:string) {
   const frameInput={...invocationEnvironment};
   delete frameInput.DEFAULT_BROWSER;
+  delete frameInput.CODE_TARGET;
   const loaded=loadConfiguration([root,directory],frameInput);
   const localKeys=loaded.files.filter(file=>!instance.files.includes(file)).flatMap(file=>Object.keys(parseEnv(readFileSync(file,'utf8'))));
   const reserved=[...new Set(localKeys.filter(key=>key.startsWith('PHILBY_') || key==='PI_CODING_AGENT_DIR'))];
@@ -61,6 +62,7 @@ export function frameEnvironment(directory:string,id:string,framesRoot:string) {
   delete values.id;
   const result=environment(values);
   if(!localKeys.includes('PANES')) delete result.PANES;
+  if(!localKeys.includes('CODE_TARGET') || !result.CODE_TARGET?.trim()) delete result.CODE_TARGET;
   delete result.id;
   return result;
 }

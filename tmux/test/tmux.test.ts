@@ -713,12 +713,15 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
       return text.includes(`Started listen in pane ${listen.pane}.`) && text.includes('User ran /listen.');
     });
 
+    assert.equal(existsSync(join(frameDir,'.git')),false);
     await tmux('send-keys','-t','philby:scribe','/git','Enter');
     await until(async()=>existsSync(join(frameDir,'git.txt')));
+    assert.equal(existsSync(join(frameDir,'.git')),false);
     const git=await paneBy('git');
     assert.equal(git.target,'git-view');
     assert.equal(git.log,null);
     assert.equal(existsSync(join(frameDir,'panes','git','out.log')),false);
+    await until(async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim()===git.pane);
     await until(async()=>(await screen()).includes(`Started git in pane ${git.pane}.`));
 
     await tmux('send-keys','-t','philby:scribe','/wiki','Enter');
@@ -739,18 +742,160 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
     assert.equal(JSON.parse(await command('-C',shared,'git','id=scribe')).started,false);
     assert.equal(JSON.parse(await command('-C',shared,'wiki-pane','id=scribe')).started,false);
 
+    await tmux('send-keys','-t',git.pane,'stop','Enter');
+    await until(async()=>(await panes()).length===2);
+    assert.deepEqual((await panes()).map(item=>item.name).sort(),['listen','wiki']);
+
     await tmux('send-keys','-t','philby:scribe','summarise the meeting','Enter');
     await until(async()=>(await screen()).includes('Received: summarise the meeting'));
     const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
     assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/listen\. Pane listen/);
-    assert.match(history,/User ran \/git\. Pane git/);
+    assert.doesNotMatch(history,/User ran \/git/);
     assert.match(history,/User ran \/wiki\. Pane wiki/);
     assert.match(history,/Pane listen .* is already running/);
-    assert.match(history,/Pane git .* is already running/);
     assert.match(history,/Pane wiki .* is already running/);
     assert.ok(history.includes(listen.log!));
 
     await tmux('send-keys','-t','philby:scribe','/close','Enter');
     await until(async()=>readFileSync(file,'utf8')==='ready\nfinal\n');
+  } finally {await disposeScribe(sandbox,frameEnv);}
+});
+
+test('/git initializes the frame repo, reflects dirty and clean status, closes on exit and records commits',async()=>{
+  const sandbox=mkdtempSync(join(tmpdir(),'philby-git-view-'));
+  const binDir=join(sandbox,'bin');
+  mkdirSync(binDir,{recursive:true});
+  writeFileSync(join(binDir,'lazygit'),[
+    '#!/bin/sh',
+    'set -eu',
+    'echo ready >> "$PWD/panes-git-ready.tmp"',
+    'rm -f "$PWD/panes-git-ready.tmp"',
+    'read -r action',
+    'if [ "$action" = "commit" ]; then',
+    '  git -c user.name=Operator -c user.email=op@example.com add -A',
+    '  git -c user.name=Operator -c user.email=op@example.com commit -q -m "Establish frame scope"',
+    '  read -r finish',
+    'fi',
+    '',
+  ].join('\n'),{mode:0o755});
+  const frameEnv={...env,PHILBY_FRAMES_DIR:join(sandbox,'frames'),PATH:`${binDir}:${process.env.PATH || ''}`};
+  const frameDir=join(frameEnv.PHILBY_FRAMES_DIR,'scribe');
+  const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv)) as {name:string;pane:string;target:string;source:string;log:string|null}[];
+  const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
+  const statusLabel=(pane:string)=>tmux('display-message','-p','-t',pane,'#{E:window-status-format}');
+  const screen=()=>screenOf('philby:scribe');
+  try {
+    await cli('open','scribe',frameEnv);
+    await until(async()=>(await screen()).includes('/git'));
+    const scribePane=await activePane();
+    assert.equal(existsSync(join(frameDir,'.git')),false);
+
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>(await paneList()).length===1);
+    await until(async()=>existsSync(join(frameDir,'.git')));
+    const firstGit=(await paneList())[0];
+    await until(async()=>await activePane()===firstGit.pane);
+    await until(async()=>/fg=#C3A6FF.*🔀 git/.test(await statusLabel(firstGit.pane)));
+
+    await tmux('send-keys','-t',firstGit.pane,'quit','Enter');
+    await until(async()=>(await paneList()).length===0);
+    await until(async()=>await activePane()===scribePane);
+    const emptyHistory=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
+    assert.doesNotMatch(emptyHistory,/\/git/);
+
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>(await paneList()).length===1);
+    const secondGit=(await paneList())[0];
+    await until(async()=>await activePane()===secondGit.pane);
+    await until(async()=>/fg=#C3A6FF.*🔀 git/.test(await statusLabel(secondGit.pane)));
+
+    await tmux('send-keys','-t',secondGit.pane,'commit','Enter');
+    await until(async()=>/fg=#C3A6FF.*🌿 git/.test(await statusLabel(secondGit.pane)));
+
+    await tmux('send-keys','-t',secondGit.pane,'done','Enter');
+    await until(async()=>(await paneList()).length===0);
+    await until(async()=>await activePane()===scribePane);
+    await until(async()=>(await screen()).includes('Establish frame scope'));
+    const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
+    assert.match(history,/User committed in \/git: [0-9a-f]+ Establish frame scope/);
+
+    await tmux('send-keys','-t','philby:scribe','/close','Enter');
+  } finally {await disposeScribe(sandbox,frameEnv);}
+});
+
+test('/git shows a repository picker when CODE_TARGET is configured and launches the chosen repository',async()=>{
+  const sandbox=mkdtempSync(join(tmpdir(),'philby-git-picker-'));
+  const binDir=join(sandbox,'bin');
+  const targetRepo=join(sandbox,'target-repo');
+  mkdirSync(binDir,{recursive:true});
+  mkdirSync(targetRepo,{recursive:true});
+  spawnSync('git',['init','--quiet'],{cwd:targetRepo});
+  writeFileSync(join(targetRepo,'app.ts'),'export const v = 1;\n');
+  const CanonicalTarget=realpathSync(targetRepo);
+  writeFileSync(join(binDir,'lazygit'),[
+    '#!/bin/sh',
+    'set -eu',
+    'pwd > "$1"',
+    'read -r action',
+    'if [ "$action" = "commit" ]; then',
+    '  git -c user.name=Operator -c user.email=op@example.com add -A',
+    '  git -c user.name=Operator -c user.email=op@example.com commit -q -m "Fix target bug"',
+    'fi',
+    '',
+  ].join('\n').replace('"$1"',`'${join(sandbox,'launched-cwd.txt')}'`),{mode:0o755});
+  const frameEnv={...env,PHILBY_FRAMES_DIR:join(sandbox,'frames'),PATH:`${binDir}:${process.env.PATH || ''}`};
+  const frameDir=join(frameEnv.PHILBY_FRAMES_DIR,'scribe');
+  const launchedFile=join(sandbox,'launched-cwd.txt');
+  const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv)) as {name:string;pane:string}[];
+  const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
+  const screen=()=>screenOf('philby:scribe');
+  try {
+    await cli('open','scribe',frameEnv);
+    await until(async()=>(await screen()).includes('/git'));
+    const scribePane=await activePane();
+    writeFileSync(join(frameDir,'.env'),`CODE_TARGET=${targetRepo}\n`);
+    await tmux('send-keys','-t','philby:scribe','/new','Enter');
+    await until(async()=>(await screen()).includes('Fresh session started.'));
+
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>(await paneList()).length===1);
+    const cancelPane=(await paneList())[0].pane;
+    await until(async()=>{
+      const text=await screenOf(cancelPane);
+      return text.includes('Open Git repository') && text.includes('[Frame: scribe]') && text.includes('[Code target:');
+    });
+    await tmux('send-keys','-t',cancelPane,'Escape');
+    await until(async()=>(await paneList()).length===0);
+    await until(async()=>await activePane()===scribePane);
+    assert.equal(existsSync(join(frameDir,'.git')),false);
+    assert.equal(existsSync(launchedFile),false);
+
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>(await paneList()).length===1);
+    const targetPane=(await paneList())[0].pane;
+    await until(async()=>(await screenOf(targetPane)).includes('Open Git repository'));
+    await tmux('send-keys','-t',targetPane,'Down','Enter');
+    await until(async()=>existsSync(launchedFile));
+    assert.equal(realpathSync(readFileSync(launchedFile,'utf8').trim()),CanonicalTarget);
+    assert.equal(existsSync(join(frameDir,'.git')),false);
+    await tmux('send-keys','-t',targetPane,'commit','Enter');
+    await until(async()=>(await paneList()).length===0);
+    await until(async()=>await activePane()===scribePane);
+    const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
+    assert.match(history,new RegExp(`User committed in /git \\(${CanonicalTarget.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\): [0-9a-f]+ Fix target bug`));
+
+    rmSync(launchedFile,{force:true});
+    await tmux('send-keys','-t','philby:scribe','/git','Enter');
+    await until(async()=>(await paneList()).length===1);
+    const frameRepoPane=(await paneList())[0].pane;
+    await until(async()=>(await screenOf(frameRepoPane)).includes('Open Git repository'));
+    await tmux('send-keys','-t',frameRepoPane,'Enter');
+    await until(async()=>existsSync(launchedFile));
+    assert.equal(realpathSync(readFileSync(launchedFile,'utf8').trim()),realpathSync(frameDir));
+    assert.equal(existsSync(join(frameDir,'.git')),true);
+    await tmux('send-keys','-t',frameRepoPane,'quit','Enter');
+    await until(async()=>(await paneList()).length===0);
+
+    await tmux('send-keys','-t','philby:scribe','/close','Enter');
   } finally {await disposeScribe(sandbox,frameEnv);}
 });

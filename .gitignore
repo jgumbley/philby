@@ -5,6 +5,7 @@ dist/
 .env
 .env.*
 !.env.schema
+.DS_Store
 .philby/
 /frames/
 /panes/

@@ -1,6 +1,8 @@
 mod browser;
 mod close;
 mod confirm;
+mod git_picker;
+mod git_view;
 mod history;
 mod ipc_cli;
 mod kitty;
@@ -37,6 +39,7 @@ fn run_tmux(refs: &[&str]) -> Result<bool, String> {
             print!("{json}");
         }
         ["open-shell", server, root] => tmux::open_shell(server, Path::new(root))?,
+        ["focus-pane", server, root, pane] => tmux::focus_pane(server, Path::new(root), pane)?,
         ["show-editor-pane", server, root, pane, label] => {
             tmux::show_editor_pane(server, Path::new(root), pane, label)?;
         }
@@ -242,6 +245,7 @@ fn run() -> Result<(), String> {
             }
         }
         ["pick-frame"] => select::pick_frame()?,
+        ["git-view"] => git_view::run_git_view()?,
         _ => return Err("Usage: panes <subcommand> [args...]".into()),
     }
     Ok(())

@@ -16,7 +16,7 @@ import { harnessSettings, modelThinkingLevel } from './settings.js';
 import { applyEnvironment, frameEnvironment } from './config.js';
 import { frameContext } from './frame-context.js';
 import { FrameSettingsWriteError, readFrameSettings, resolveLayers, resolveToolSources, writeFrameSettings, type FrameSettings } from './frame-config.js';
-import { closeFramePanes, listFramePanes, startPane, stopPane } from '../tmux/index.js';
+import { closeFramePanes, focusPane, listFramePanes, startPane, stopPane } from '../tmux/index.js';
 export { ctx };
 const sharedMakefilePath=join(root,'shared','Makefile');
 function buildListen() {
@@ -199,7 +199,7 @@ export class Frame {
         if(typeof c.name!=='string' || typeof c.target!=='string') throw Error('Supply PANE=<name> and TARGET=<make-target>');
         if(c.source!=='frame' && c.source!=='shared') throw Error('Pane targets must come from the frame or shared Makefile');
         if(c.logging!==undefined && typeof c.logging!=='boolean') throw Error('Pane logging must be a boolean');
-        const receipt=startPane(this.id,c.name,c.target,c.source,c.logging);
+        const receipt=startPane(this.id,c.name,c.target,c.source,c.logging,this.configuration.shellEnv);
         this.hasLaunchedPanes=true;
         return receipt;
       }
@@ -215,8 +215,12 @@ export class Frame {
         const spec=paneCommands[c.op];
         if('build' in spec) await spec.build();
         if(this.closing) throw Error('Frame is closing');
-        const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging);
+        const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging,this.configuration.shellEnv);
         this.hasLaunchedPanes=true;
+        if(c.op==='git') {
+          focusPane(receipt.pane);
+          return receipt;
+        }
         const command=`/${c.op}`;
         const note=receipt.started
           ? `User ran ${command}. Pane ${receipt.name} (${receipt.pane}) started${receipt.log ? ` (log: ${receipt.log})` : ''}.`
@@ -229,6 +233,23 @@ export class Frame {
           },ctx);
         });
         return receipt;
+      }
+      case 'git-commit': {
+        const commits=Array.isArray(c.commits)?c.commits.filter((line):line is string=>typeof line==='string' && Boolean(line.trim())).map(line=>line.trim()):[];
+        if(!commits.length) return {recorded:false};
+        const repo=typeof c.repo==='string' && c.repo.trim() ? c.repo.trim() : '';
+        const suffix=repo ? ` (${repo})` : '';
+        const note=commits.length===1
+          ? `User committed in /git${suffix}: ${commits[0]}`
+          : `User committed in /git${suffix}:\n${commits.join('\n')}`;
+        await this.admit(async()=>{
+          if(this.closing) throw Error('Frame is closing');
+          await this.conversation.submit({
+            type:'write',
+            entry:{kind:'philby.command',data:{command:'/git',...(repo?{repo}:{}),commits},model:[{role:'user',content:note,timestamp:Date.now()}]}
+          },ctx);
+        });
+        return {recorded:true};
       }
       case 'model': {
         const target=typeof c.provider==='string' && typeof c.modelId==='string' ? this.models.getModel(c.provider,c.modelId) : undefined;
