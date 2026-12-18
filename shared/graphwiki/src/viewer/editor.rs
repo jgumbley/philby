@@ -1,5 +1,7 @@
 use std::{
-    env, fs,
+    env,
+    ffi::{OsStr, OsString},
+    fs,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -16,6 +18,7 @@ pub struct FrameEditor {
     frame: PathBuf,
     makefile: PathBuf,
     panes: PathBuf,
+    tmux_frame: Option<OsString>,
 }
 
 fn named(value: &str) -> bool {
@@ -49,9 +52,10 @@ impl FrameEditor {
         let id = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty())?;
         let root = PathBuf::from(env::var_os("PHILBY_ROOT")?);
         Some(Self {
-            frame: PathBuf::from(env::var_os("PHILBY_FRAMES_DIR")?).join(id),
+            frame: PathBuf::from(env::var_os("PHILBY_FRAMES_DIR")?).join(&id),
             makefile: root.join("shared/Makefile"),
             panes: root.join("target/release/panes"),
+            tmux_frame: env::var_os("TMUX").filter(|v| !v.is_empty()).map(|_| id),
         })
     }
 
@@ -74,7 +78,10 @@ impl FrameEditor {
     pub fn send_action(&self, page: &Page, name: &str) -> Result<()> {
         validate_action(&page.name, name)?;
         send_input_with(&self.panes, &action_prompt(page, name))?;
-        focus_frame()
+        if let Some(frame) = &self.tmux_frame {
+            focus_window(frame);
+        }
+        Ok(())
     }
 
     fn launch(&self, pane: &str, target: &str) -> Result<()> {
@@ -82,7 +89,12 @@ impl FrameEditor {
         if !output.status.success() {
             return Err(launch_error(&output.stderr, output.status));
         }
-        focus_pane(&String::from_utf8_lossy(&output.stdout));
+        if self.tmux_frame.is_some() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Some(pane) = extract_json_string(&stdout, "pane") {
+                focus_window(pane);
+            }
+        }
         Ok(())
     }
 
@@ -130,15 +142,11 @@ fn launch_error(stderr: &[u8], status: std::process::ExitStatus) -> String {
         .unwrap_or_else(|| format!("Pane launch failed ({status})"))
 }
 
-fn focus_pane(stdout: &str) {
-    if env::var_os("TMUX").is_none() {
-        return;
-    }
-    if let Some(pane) = extract_json_string(stdout, "pane") {
-        let _ = Command::new("tmux")
-            .args(["select-window", "-t", pane])
-            .status();
-    }
+fn focus_window(target: impl AsRef<OsStr>) {
+    let _ = Command::new("tmux")
+        .args(["select-window", "-t"])
+        .arg(target)
+        .status();
 }
 
 fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -210,19 +218,6 @@ fn diff_result(output: std::process::Output) -> Result<Option<String>> {
         Some(1) => Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned())),
         _ => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
     }
-}
-
-fn focus_frame() -> Result<()> {
-    let Some(frame) = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty()) else {
-        return Ok(());
-    };
-    if env::var_os("TMUX").is_some() {
-        let _ = Command::new("tmux")
-            .args(["select-window", "-t"])
-            .arg(frame)
-            .status();
-    }
-    Ok(())
 }
 
 fn action_prompt(page: &Page, name: &str) -> String {
@@ -361,7 +356,16 @@ mod tests {
         decode_base64url, edit_diff_prompt, encode_base64url, extract_json_string, unified_diff,
         FrameEditor, Page,
     };
-    use std::fs;
+    use std::{fs, path::Path};
+
+    fn test_editor(frame: &Path, makefile: &str) -> FrameEditor {
+        FrameEditor {
+            frame: frame.to_owned(),
+            makefile: frame.join(makefile),
+            panes: frame.join("panes"),
+            tmux_frame: None,
+        }
+    }
 
     #[test]
     fn wiki_panes_bound_labels_and_distinguish_identical_page_names() {
@@ -375,12 +379,8 @@ mod tests {
     #[test]
     fn actions_dispatch_frame_targets_with_page_context() {
         let frame = tempfile::tempdir().unwrap();
-        let editor = FrameEditor {
-            frame: frame.path().to_owned(),
-            makefile: frame.path().join("launcher.mk"),
-            panes: frame.path().join("panes"),
-        };
-        let panes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../panes/Makefile");
+        let editor = test_editor(frame.path(), "launcher.mk");
+        let panes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../panes/Makefile");
         fs::write(
             &editor.makefile,
             format!(
@@ -415,11 +415,7 @@ mod tests {
     fn editor_starts_a_wiki_edit_pane_with_the_encoded_markdown_path() {
         let frame = tempfile::tempdir().unwrap();
         let root = frame.path().join("wiki");
-        let editor = FrameEditor {
-            frame: frame.path().to_owned(),
-            makefile: frame.path().join("Makefile"),
-            panes: frame.path().join("panes"),
-        };
+        let editor = test_editor(frame.path(), "Makefile");
         fs::write(
             &editor.makefile,
             "pane-start:\n\t@printenv PANE > pane\n\t@printenv TARGET > target\n\t@printenv PANE_SOURCE > source\n",
@@ -470,29 +466,42 @@ mod tests {
         assert!(prompt.contains("```diff"));
     }
 
-    #[test]
-    fn frame_actions_send_input_back_to_the_frame_without_opening_a_pane() {
-        let frame = tempfile::tempdir().unwrap();
-        let panes = frame.path().join("panes");
-        let captured = frame.path().join("input.txt");
-        fs::write(
-            &panes,
-            format!(
-                "#!/bin/sh\n[ \"$1\" = input ] && cat > '{}'\n",
-                captured.display()
-            ),
-        )
-        .unwrap();
+    fn executable(path: &Path, script: &str) {
+        fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&panes, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let editor = FrameEditor {
-            frame: frame.path().to_owned(),
-            makefile: frame.path().join("missing.mk"),
-            panes,
-        };
+    }
+
+    #[test]
+    fn frame_action_test_leaves_the_calling_tmux_session_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("tmux-called");
+        executable(&dir.path().join("tmux"), ": > \"$TMUX_CALLED\"");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("frame_actions_send_input_back_to_the_frame_without_opening_a_pane")
+            .env("PATH", format!("{}:/bin:/usr/bin", dir.path().display()))
+            .env("PHILBY_FRAME", "background")
+            .env("TMUX", format!("{}/missing,0,0", dir.path().display()))
+            .env("TMUX_CALLED", &marker)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn frame_actions_send_input_back_to_the_frame_without_opening_a_pane() {
+        let frame = tempfile::tempdir().unwrap();
+        let editor = test_editor(frame.path(), "missing.mk");
+        let captured = frame.path().join("input.txt");
+        executable(
+            &editor.panes,
+            &format!("[ \"$1\" = input ] && cat > '{}'", captured.display()),
+        );
         let page = Page::parse("pages", "moment-bank-repose".into(), String::new()).unwrap();
         editor.send_action(&page, "moment-baku").unwrap();
         let text = fs::read_to_string(captured).unwrap();

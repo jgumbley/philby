@@ -111,7 +111,7 @@ test('interactive Make shows philby in the enclosing tmux window until detach',a
   const outerSocket=`${socket}-outer`;
   const outer=(...args:string[])=>run('tmux',['-L',outerSocket,...args]);
   try {
-    const pane=(await run('tmux',['-L',outerSocket,'-f','/dev/null','new-session','-dP','-F','#{pane_id}','-c',root,'/bin/sh'],undefined,{...env,TMUX:'',KITTY_WINDOW_ID:'',PHILBY_DETACHED:''})).trim();
+    const pane=(await run('tmux',['-L',outerSocket,'-f','/dev/null','new-session','-dP','-F','#{pane_id}','-c',root,'/bin/sh'],undefined,{...env,TMUX:'',KITTY_WINDOW_ID:undefined,PHILBY_DETACHED:''})).trim();
     await outer('set-option','-w','-t',pane,'automatic-rename-format','outer-shell');
     const name=()=>outer('display-message','-p','-t',pane,'#{window_name}');
     await until(async()=>(await name()).trim()==='outer-shell');
@@ -159,7 +159,7 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await make('id=worker');
     await request('alpha',{op:'close'});
     await until(async()=> (await tmux('list-windows','-F','#{window_name}')).trim()==='worker');
-    terminal=spawn(...terminalCommand(['make','--no-print-directory','id=worker']),{env:{...env,PHILBY_DETACHED:'',TMUX:'',KITTY_WINDOW_ID:'',TERM:'xterm-256color'},stdio:['pipe','pipe','pipe']});
+    terminal=spawn(...terminalCommand(['make','--no-print-directory','id=worker']),{env:{...env,PHILBY_DETACHED:'',TMUX:'',KITTY_WINDOW_ID:undefined,TERM:'xterm-256color'},stdio:['pipe','pipe','pipe']});
     let output='';
     terminal.stdout!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
     terminal.stderr!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});

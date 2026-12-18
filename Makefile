@@ -23,8 +23,6 @@ dist/.built: $(wildcard src/*.ts test/*.ts tmux/*.ts tmux/test/*.ts) tsconfig.js
 	npm run build
 	@touch dist/.built
 
-RUST_SOURCES := $(wildcard Cargo.toml Cargo.lock shared/graphwiki/Cargo.toml shared/graphwiki/src/*.rs shared/graphwiki/src/*/*.rs tmux/Cargo.toml tmux/src/*.rs)
-
 rust-lint:
 	@cargo fmt --all -- --check
 	@cargo clippy --workspace --locked --all-targets -- -D warnings -D clippy::cognitive-complexity \
@@ -39,7 +37,9 @@ rust-test: rust-lint
 rust-build: rust-test
 	@cargo build --workspace --locked --release --quiet
 
-target/release/graphwiki target/release/panes: $(RUST_SOURCES)
+target/release/graphwiki: shared/graphwiki/Cargo.toml $(wildcard shared/graphwiki/src/*.rs shared/graphwiki/src/*/*.rs)
+target/release/panes: tmux/Cargo.toml $(wildcard tmux/src/*.rs)
+target/release/graphwiki target/release/panes: Cargo.toml Cargo.lock
 	@$(MAKE) --no-print-directory rust-build >&2
 
 build: dist/.built target/release/graphwiki target/release/panes

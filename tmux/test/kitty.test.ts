@@ -23,9 +23,10 @@ test('Kitty encoding wraps each nested tmux layer exactly once',()=>{
 });
 
 async function install(responses:unknown[],interrupt=false,raw=false) {
-  const command=`${raw?'stty raw -echo; ':''}before=$(stty -g); '${panesBin}' kitty-install 0; result=$?; after=$(stty -g); if [ "$before" != "$after" ]; then printf RAW_MODE_NOT_RESTORED; fi; exit "$result"`;
+  const setup=raw?'stty raw -echo; ':process.platform==='darwin'?'stty pendin; ':'';
+  const command=`${setup}before=$(stty -g); '${panesBin}' kitty-install 0; result=$?; after=$(stty -g); if [ "$before" != "$after" ]; then printf RAW_MODE_NOT_RESTORED; fi; exit "$result"`;
   const terminal=process.platform==='darwin'
-    ? spawn('/bin/sh',['-c','cat | exec script -qF /dev/null "$@"','kitty-test','/bin/sh','-c',command])
+    ? spawn('/bin/bash',['-c','exec script -qF /dev/null "$@" < <(cat)','kitty-test','/bin/sh','-c',command])
     : spawn('script',['-qfec',command,'/dev/null'],{env:{...process.env,SHELL:'/bin/sh'}});
   let output='',pending='';
   const commands:{cmd:string;payload:{override?:string[]}}[]=[];
