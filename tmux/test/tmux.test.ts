@@ -676,13 +676,15 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
   writeFileSync(join(shared,'transcribe','Makefile'),'build:; @:\n');
   writeFileSync(join(shared,'panes','Makefile'),[
     `ROOT := ${fixtureRoot}`,
-    '.PHONY: listen-record git-view wiki-pane-view',
+    '.PHONY: listen-record git-view wiki-pane-view keys-view',
     'listen-record:',
     '\t@exec "$(ROOT)/dist/transcribe"',
     'git-view:',
     '\t@echo ready >> git.txt; read -r stop',
     'wiki-pane-view:',
     '\t@echo ready >> wiki.txt; read -r stop',
+    'keys-view:',
+    '\t@echo ready >> keys.txt; read -r stop',
     '',
   ].join('\n'));
   writeFileSync(join(dist,'transcribe'),'#!/bin/sh\nset -eu\necho ready >> transcript.txt\nread -r stop\nsleep 0.2\necho final >> transcript.txt\n',{mode:0o700});
@@ -690,9 +692,9 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
     await cli('open','scribe',frameEnv);
     await until(async()=>{
       const text=await screen();
-      return text.includes('/listen') && text.includes('/git') && text.includes('/wiki');
+      return text.includes('/keys') && text.includes('/listen') && text.includes('/git') && text.includes('/wiki');
     });
-    for(const name of ['listen','git','wiki']) {
+    for(const name of ['keys','listen','git','wiki']) {
       await tmux('send-keys','-t','philby:scribe','C-u',`/${name} extra`,'Enter');
       await until(async()=>(await screen()).includes(`/${name} takes no arguments; got: extra`));
     }
@@ -732,16 +734,27 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
     assert.equal(existsSync(join(frameDir,'panes','wiki','out.log')),false);
     await until(async()=>(await screen()).includes(`Started wiki in pane ${wiki.pane}.`));
 
+    await tmux('send-keys','-t','philby:scribe','/keys','Enter');
+    await until(async()=>existsSync(join(frameDir,'keys.txt')));
+    const keys=await paneBy('keys');
+    assert.equal(keys.target,'keys-view');
+    assert.equal(keys.log,null);
+    assert.equal(existsSync(join(frameDir,'panes','keys','out.log')),false);
+    await until(async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim()===keys.pane);
+    await until(async()=>(await screen()).includes(`Started keys in pane ${keys.pane}.`));
+
     assert.doesNotMatch(await screen(),/Received:/);
 
-    for(const [name,pane] of [['listen',listen],['git',git],['wiki',wiki]] as const) {
+    for(const [name,pane] of [['keys',keys],['listen',listen],['git',git],['wiki',wiki]] as const) {
       await tmux('send-keys','-t','philby:scribe',`/${name}`,'Enter');
       await until(async()=>(await screen()).includes(`${name} already running in pane ${pane.pane}.`));
     }
-    assert.equal((await panes()).length,3);
+    assert.equal((await panes()).length,4);
+    assert.equal(JSON.parse(await command('-C',shared,'keys','id=scribe')).started,false);
     assert.equal(JSON.parse(await command('-C',shared,'git','id=scribe')).started,false);
     assert.equal(JSON.parse(await command('-C',shared,'wiki-pane','id=scribe')).started,false);
 
+    await tmux('send-keys','-t',keys.pane,'stop','Enter');
     await tmux('send-keys','-t',git.pane,'stop','Enter');
     await until(async()=>(await panes()).length===2);
     assert.deepEqual((await panes()).map(item=>item.name).sort(),['listen','wiki']);
@@ -751,6 +764,7 @@ test('/listen, /git and /wiki start panes from the TUI and record them for the a
     const history=await run(join(root,'target','release','panes'),['history'],undefined,{...frameEnv,id:'scribe'});
     assert.match(history,/\[#\d+ \d{4}-\d{2}-\d{2} \d{2}:\d{2} command\]\nUser ran \/listen\. Pane listen/);
     assert.doesNotMatch(history,/User ran \/git/);
+    assert.doesNotMatch(history,/User ran \/keys/);
     assert.match(history,/User ran \/wiki\. Pane wiki/);
     assert.match(history,/Pane listen .* is already running/);
     assert.match(history,/Pane wiki .* is already running/);
@@ -895,6 +909,40 @@ test('/git shows a repository picker when CODE_TARGET is configured and launches
     assert.equal(existsSync(join(frameDir,'.git')),true);
     await tmux('send-keys','-t',frameRepoPane,'quit','Enter');
     await until(async()=>(await paneList()).length===0);
+
+    await tmux('send-keys','-t','philby:scribe','/close','Enter');
+  } finally {await disposeScribe(sandbox,frameEnv);}
+});
+
+test('/keys opens the shared keys and tutorial TUI, switches views, and closes cleanly back to the frame',async()=>{
+  const sandbox=mkdtempSync(join(tmpdir(),'philby-keys-view-'));
+  const frameEnv={...env,PHILBY_FRAMES_DIR:join(sandbox,'frames')};
+  const paneList=async()=>JSON.parse(await run(join(root,'target','release','panes'),['pane-list','scribe'],undefined,frameEnv)) as {name:string;pane:string;target:string;source:string;log:string|null}[];
+  const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
+  const screen=()=>screenOf('philby:scribe');
+  try {
+    await cli('open','scribe',frameEnv);
+    await until(async()=>(await screen()).includes('/keys'));
+    const scribePane=await activePane();
+
+    await tmux('send-keys','-t','philby:scribe','/keys','Enter');
+    await until(async()=>(await paneList()).length===1);
+    const keysPane=(await paneList())[0];
+    assert.equal(keysPane.name,'keys');
+    assert.equal(keysPane.target,'keys-view');
+    assert.equal(keysPane.log,null);
+    await until(async()=>await activePane()===keysPane.pane);
+    await until(async()=>{
+      const text=await screenOf(keysPane.pane);
+      return text.includes('PHILBY') && text.includes('WORKSPACE') && text.includes('1 · Keys');
+    });
+
+    await tmux('send-keys','-t',keysPane.pane,'Tab');
+    await until(async()=>(await screenOf(keysPane.pane)).includes('Frame Your Focus'));
+
+    await tmux('send-keys','-t',keysPane.pane,'q');
+    await until(async()=>(await paneList()).length===0);
+    await until(async()=>await activePane()===scribePane);
 
     await tmux('send-keys','-t','philby:scribe','/close','Enter');
   } finally {await disposeScribe(sandbox,frameEnv);}

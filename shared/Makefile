@@ -70,8 +70,8 @@ subagent-start subagent-send subagent-stop:
 	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@"$(ROOT)/target/release/panes" $@
 
-.PHONY: git btop wiki-pane wiki-publish
-git btop:
+.PHONY: git btop keys wiki-pane wiki-publish
+git btop keys:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=$@ TARGET=$@-view PANE_SOURCE=shared PANE_LOG=0
 wiki-pane:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/Makefile" pane-start PANE=wiki TARGET=wiki-pane-view PANE_SOURCE=shared PANE_LOG=0

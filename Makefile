@@ -64,6 +64,7 @@ lint: node_modules/
 	@$(MAKE) --no-print-directory -C shared/ocr lint
 	@$(MAKE) --no-print-directory -C shared/slides lint
 	@$(MAKE) --no-print-directory -C shared/google-workspace lint
+	@$(MAKE) --no-print-directory -C shared/keys lint
 	@$(MAKE) --no-print-directory rust-lint
 	$(success)
 UNIT_TESTS := $(addsuffix .test.ts,$(addprefix test/,frame-config models settings store tui varlock))
@@ -77,6 +78,7 @@ test: units lint
 	@$(MAKE) --no-print-directory -C shared/ocr test
 	@$(MAKE) --no-print-directory -C shared/slides test
 	@$(MAKE) --no-print-directory -C shared/google-workspace test
+	@$(MAKE) --no-print-directory -C shared/keys test
 	@cargo test --workspace --locked
 	$(success)
 acceptance:

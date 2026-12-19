@@ -132,7 +132,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`${toolIcon(tool.name)} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
-    info.setText(panel || dim(`/listen · /git · /wiki · /model · /new · /stop · /close · /quit`));
+    info.setText(panel || dim(`/keys · /listen · /git · /wiki · /model · /new · /stop · /close · /quit`));
     tui.requestRender();
   };
   state.start(async call=>{

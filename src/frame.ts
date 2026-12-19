@@ -29,6 +29,7 @@ function buildListen() {
   });
 }
 export const paneCommands={
+  keys:{name:'keys',target:'keys-view',logging:false},
   listen:{name:'listen',target:'listen-record',logging:undefined,build:buildListen},
   git:{name:'git',target:'git-view',logging:false},
   wiki:{name:'wiki',target:'wiki-pane-view',logging:false},
@@ -209,6 +210,7 @@ export class Frame {
         await stopPane(this.id,c.name);
         return {stopped:true};
       }
+      case 'keys':
       case 'listen':
       case 'git':
       case 'wiki': {
@@ -217,7 +219,7 @@ export class Frame {
         if(this.closing) throw Error('Frame is closing');
         const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging,this.configuration.shellEnv);
         this.hasLaunchedPanes=true;
-        if(c.op==='git') {
+        if(c.op==='git' || c.op==='keys') {
           focusPane(receipt.pane);
           return receipt;
         }

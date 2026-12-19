@@ -1,6 +1,6 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))../Makefile
 
-.PHONY: listen-record wiki-pane-view git-view btop-view
+.PHONY: listen-record wiki-pane-view git-view btop-view keys-view
 ifeq ($(MAKECMDGOALS),listen-record)
 include $(ROOT)/shared/platform.mk
 endif
@@ -16,6 +16,8 @@ git-view:
 	@exec "$(ROOT)/target/release/panes" git-view
 btop-view:
 	@exec btop
+keys-view:
+	@$(MAKE) --no-print-directory -s -f "$(ROOT)/shared/keys/Makefile" view
 
 .PHONY: edit-force
 export EDIT_PATH
