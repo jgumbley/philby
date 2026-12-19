@@ -77,13 +77,13 @@ export function assistantWarnings(message:Pick<AssistantMessage,'stopReason'|'co
 export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   initTheme();
   const tui=new TuiMainScreen(new ProcessTerminal());
-  const header=new Text(accent(frame.id),0,0);
   const history=new Container();
   const activity=new Container();
+  const status=new Text('',0,0);
   const info=new Text('',0,0);
   const editor=new Editor(tui,{borderColor:dim,selectList:selectTheme});
   const input=new Container();input.addChild(editor);
-  tui.addChild(header);tui.addChild(history);tui.addChild(activity);tui.addChild(info);tui.addChild(input);tui.setFocus(editor);
+  tui.addChild(history);tui.addChild(activity);tui.addChild(status);tui.addChild(info);tui.addChild(input);tui.setFocus(editor);
   let expanded=false;let panel='';let confirming=false;let quitting=false;let working=false;
   let loader:Loader|undefined;let startedAt=0;
   let modelPicker:ModelSelectorComponent|undefined;let selectingModel=false;
@@ -130,7 +130,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(partial) history.addChild(new Markdown(partial,0,1,theme));
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`${toolIcon(tool.name)} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
-    header.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${live?.run?'working':'ready'}`));
+    status.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${working?'working':'ready'}`));
     info.setText(panel || dim(`/keys · /listen · /git · /wiki · /model · /new · /stop · /close · /quit`));
     tui.requestRender();
   };

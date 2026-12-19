@@ -636,6 +636,27 @@ test('removed commands are absent and rejected while ordinary input remains avai
   } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
 
+test('new turns do not replay cleared tmux scrollback',async()=>{
+  const pane='philby:turns';
+  const history=()=>tmux('capture-pane','-p','-S','-','-t',pane);
+  const turn=async(text:string)=>{
+    await tmux('send-keys','-t',pane,text,'Enter');
+    await until(async()=> (await screenOf(pane)).includes(`Received: ${text}`) && !(await tmux('display-message','-p','-t',pane,'#{@philby_working}')).trim());
+  };
+  try {
+    await make('id=turns');
+    await tmux('resize-window','-t',pane,'-x','80','-y','14');
+    await turn('old message');
+    await turn('second');
+    await turn('third');
+    assert.match(await history(),/old message/);
+    await tmux('clear-history','-t',pane);
+    assert.doesNotMatch(await history(),/old message/);
+    await turn('next');
+    assert.doesNotMatch(await history(),/old message/);
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+});
+
 test('/new clears the old conversation from the terminal',async()=>{
   const screen=()=>screenOf('philby:sessions');
   const command=(value:string)=>tmux('send-keys','-t','philby:sessions',value,'Enter');
