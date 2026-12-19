@@ -2,13 +2,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { root, framesRoot, runtimeDir, runtimeSocket, shortHash, paths, validateFrameId } from '../src/store.js';
 import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
 
 export { root, framesRoot, runtimeDir };
-type BrowserName = 'chrome' | 'firefox';
-type BrowserView = {name:BrowserName;pane:string;pid:number;dead:boolean};
+type ServiceName = 'chrome' | 'firefox' | 'openmw';
+type ServiceView = {name:ServiceName;pane:string;pid:number;dead:boolean};
 type PaneSource = 'frame' | 'shared';
 
 const launcher=fileURLToPath(new URL('../src/launch.js',import.meta.url));
@@ -86,25 +87,38 @@ export async function closeFramePanes(id:string) {
 export function defaultBrowser(id:string) {
   return frameEnvironment(paths(id).tools,id,framesRoot).DEFAULT_BROWSER;
 }
-export function browserViews():BrowserView[] {
-  return JSON.parse(panes(['browser-views',server(),root])) as BrowserView[];
+export function serviceViews():ServiceView[] {
+  return JSON.parse(panes(['service-views',server(),root])) as ServiceView[];
 }
-export function browserSocket(name:BrowserName) {
+export function serviceSocket(name:ServiceName) {
   return runtimeSocket(`${server()}:${name}`,'@b');
 }
-export function openBrowser(name:BrowserName,command:string[],cwd:string):{pane:string;started:boolean} {
-  return JSON.parse(panes(['open-browser'],JSON.stringify({
-    server:server(),root,frames_root:framesRoot,runtime_dir:runtimeDir,name,cwd,command,new_window_cmd:launch('new')
+export function openService(name:ServiceName,command:string[],cwd:string,focus=true):{pane:string;started:boolean} {
+  return JSON.parse(panes(['open-service'],JSON.stringify({
+    server:server(),root,frames_root:framesRoot,runtime_dir:runtimeDir,name,cwd,command,focus,new_window_cmd:launch('new')
   }))) as {pane:string;started:boolean};
 }
-export function closeBrowserPane(name:BrowserName,pane:string,pid:number) {
-  panes(['close-browser-pane',server(),root,runtimeDir,name,pane,String(pid)]);
+export function closeServicePane(name:ServiceName,pane:string,pid:number) {
+  panes(['close-service-pane',server(),root,runtimeDir,name,pane,String(pid)]);
 }
-export function terminateBrowser(name:BrowserName,pane:string,pid:number) {
-  panes(['terminate-browser',server(),root,runtimeDir,name,pane,String(pid)]);
+export function terminateService(name:ServiceName,pane:string,pid:number) {
+  panes(['terminate-service',server(),root,runtimeDir,name,pane,String(pid)]);
 }
-export async function closeBrowsers() {
-  panes(['close-browsers',server(),root,runtimeDir]);
+export async function waitForServiceExit({name,pane,pid}: ServiceView) {
+  if(!Number.isSafeInteger(pid) || pid<=1) throw Error('Invalid service PID');
+  const until=Date.now()+3000;
+  while(Date.now()<until) {
+    try {process.kill(pid,0);} catch(error) {
+      if((error as NodeJS.ErrnoException).code==='ESRCH') return;
+      throw error;
+    }
+    await sleep(25);
+  }
+  terminateService(name,pane,pid);
+  throw Error(`${name} service did not exit after disconnect and was terminated`);
+}
+export async function closeServices() {
+  panes(['close-services',server(),root,runtimeDir]);
 }
 export function stopServer() {
   environmentFiles.clear();

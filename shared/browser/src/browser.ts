@@ -14,11 +14,12 @@ type View = {name: Name; pane: string; pid: number; dead: boolean};
 type Runtime = {
   root: string; framesRoot: string; runtimeDir: string;
   defaultBrowser(id: string): string | undefined;
-  openBrowser(name: Name, command: string[], cwd: string): {pane: string; started: boolean};
-  browserViews(): View[];
-  browserSocket(name: Name): string;
-  closeBrowserPane(name: Name, pane: string, pid: number): void;
-  terminateBrowser(name: Name, pane: string, pid: number): void;
+  openService(name: Name, command: string[], cwd: string): {pane: string; started: boolean};
+  serviceViews(): View[];
+  serviceSocket(name: Name): string;
+  closeServicePane(name: Name, pane: string, pid: number): void;
+  terminateService(name: Name, pane: string, pid: number): void;
+  waitForServiceExit(view: View): Promise<void>;
 };
 type Request = {op: string; id?: string; source?: string; tab?: string; cwd?: string; caller?: string; clientPid?: number; endpoint?: string};
 type Client = {socket: Socket; done: boolean; request?: Request};
@@ -354,8 +355,8 @@ async function call(runtime: Runtime, name: Name, path: string, request: Request
     socket.destroy();
     if (terminate && running) {
       const until = Date.now() + 2500;
-      while (Date.now() < until && runtime.browserViews().some(view => view.name === name && view.pane === running!.pane && view.pid === running!.pid && !view.dead)) await sleep(50);
-      if (runtime.browserViews().some(view => view.name === name && view.pane === running!.pane && view.pid === running!.pid && !view.dead)) runtime.terminateBrowser(name, running.pane, running.pid);
+      while (Date.now() < until && runtime.serviceViews().some(view => view.name === name && view.pane === running!.pane && view.pid === running!.pid && !view.dead)) await sleep(50);
+      if (runtime.serviceViews().some(view => view.name === name && view.pane === running!.pane && view.pid === running!.pid && !view.dead)) runtime.terminateService(name, running.pane, running.pid);
     }
   }
 }
@@ -370,7 +371,7 @@ async function main() {
   if (name === 'off') throw Error('Default browser is off. Set DEFAULT_BROWSER in the frame’s .env or supply BROWSER=chrome or BROWSER=firefox.');
   if (name !== 'chrome' && name !== 'firefox') throw Error('Supply BROWSER=chrome or BROWSER=firefox');
   const selectedEndpoint = endpoint(name, override);
-  const path = runtime.browserSocket(name);
+  const path = runtime.serviceSocket(name);
   if (action === 'serve') { await serve(runtime, name, path, selectedEndpoint); return; }
   const request: Request = {
     op: action, id: randomUUID(), source, tab, cwd: process.cwd(),
@@ -383,37 +384,30 @@ async function main() {
       `BROWSER=${name}`, `BROWSER_ENDPOINT=${selectedEndpoint}`,
       ...(process.env.PHILBY_TMUX_SOCKET ? [`PHILBY_TMUX_SOCKET=${process.env.PHILBY_TMUX_SOCKET}`] : []),
     ];
-    const opened = runtime.openBrowser(name, ['env', ...env, process.execPath, '--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), 'serve'], runtime.root);
+    const opened = runtime.openService(name, ['env', ...env, process.execPath, '--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), 'serve'], runtime.root);
     const until = Date.now() + 10000;
     for (;;) {
       try { result = await call(runtime, name, path, request); break; }
       catch (error) {
         if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
-        const view = runtime.browserViews().find(view => view.name === name && view.pane === opened.pane);
+        const view = runtime.serviceViews().find(view => view.name === name && view.pane === opened.pane);
         if (!view || view.dead) throw Error(`Browser connection failed in pane ${opened.pane}; inspect that pane`);
         if (Date.now() >= until) throw Error(`Browser service did not start in pane ${opened.pane}; inspect that pane`);
         await sleep(50);
       }
     }
   } else if (action === 'disconnect') {
-    const view = runtime.browserViews().find(view => view.name === name);
+    const view = runtime.serviceViews().find(view => view.name === name);
     if (!view || view.dead) {
-      if (view) runtime.closeBrowserPane(name, view.pane, view.pid);
+      if (view) runtime.closeServicePane(name, view.pane, view.pid);
       result = {disconnected: true};
     } else {
       try { result = await call(runtime, name, path, request); }
       catch (error) {
-        if (runtime.browserViews().some(current => current.name === name && current.pane === view.pane && current.pid === view.pid && !current.dead)) runtime.terminateBrowser(name, view.pane, view.pid);
+        if (runtime.serviceViews().some(current => current.name === name && current.pane === view.pane && current.pid === view.pid && !current.dead)) runtime.terminateService(name, view.pane, view.pid);
         throw Error(`${errorText(error)}; browser service terminated, inspect the page before retrying`);
       }
-      const until = Date.now() + 3000;
-      while (runtime.browserViews().some(current => current.name === name && current.pane === view.pane && current.pid === view.pid && !current.dead)) {
-        if (Date.now() >= until) {
-          runtime.terminateBrowser(name, view.pane, view.pid);
-          throw Error('Browser service did not exit after disconnect; it was terminated');
-        }
-        await sleep(25);
-      }
+      await runtime.waitForServiceExit(view);
     }
   } else {
     try { result = await call(runtime, name, path, request); }

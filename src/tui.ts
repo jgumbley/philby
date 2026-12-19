@@ -53,7 +53,7 @@ export function kittyImage(directory:string,path:string):Component {
       if(cached?.key===key) return cached.lines;
       const lines=imageLines(filePath);
       imageCache.delete(filePath);
-      if(imageCache.size>=8) imageCache.delete(imageCache.keys().next().value!);
+      if(imageCache.size>=256) imageCache.delete(imageCache.keys().next().value!);
       imageCache.set(filePath,{key,lines});
       return lines;
     } catch {
@@ -98,10 +98,9 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       for(const m of e.model || []) {
       if(m.role==='system') continue;
       if(m.role==='toolResult') {
-        if(m.toolName==='show_image' && !m.isError) {
+        if(!m.isError && (m.toolName==='show_image' || m.toolName==='bash')) {
           const path=(m.details as {path?:string} | undefined)?.path;
           if(path) history.addChild(kittyImage(paths(frame.id).tools,path));
-          if(!expanded) continue;
         }
         if(!expanded && !m.isError) continue;
         const output=textContent(m.content);

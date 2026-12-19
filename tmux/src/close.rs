@@ -92,7 +92,7 @@ impl CloseCtx {
 pub fn close_view(pane: &str) -> Result<(), String> {
     let ctx = CloseCtx::from_env()?;
 
-    let format = "#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}";
+    let format = "#{session_name}\t#{pane_id}\t#{@philby_browser}#{@philby_openmw}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}";
     let stdout = tmux::pane_list(&ctx.server, &ctx.root, format)?;
     let Some(row) = stdout.lines().find_map(|line| {
         let cols: Vec<&str> = line.split('\t').collect();
@@ -101,9 +101,9 @@ pub fn close_view(pane: &str) -> Result<(), String> {
         return Ok(());
     };
 
-    let (browser, pid, id, agent, view, dead) = (row[2], row[3], row[4], row[5], row[6], row[7]);
-    if browser == "chrome" || browser == "firefox" {
-        if confirm(&format!("Kill pane {browser}?"))? {
+    let (service, pid, id, agent, view, dead) = (row[2], row[3], row[4], row[5], row[6], row[7]);
+    if tmux::service_window(service).is_some() {
+        if confirm(&format!("Kill pane {service}?"))? {
             if dead != "1" && !pid.is_empty() {
                 let _ = Command::new("kill").args(["-9", pid]).status();
             }

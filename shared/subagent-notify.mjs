@@ -63,15 +63,33 @@ function withinScope(targetPath, scopes, report) {
 export default function (pi) {
   const scopes = parseScopes(process.env.PHILBY_SUBAGENT_SCOPE);
   const verifyCmd = (process.env.PHILBY_SUBAGENT_VERIFY || '').trim();
+  const {
+    PHILBY_SUBAGENT_NAME: name,
+    PHILBY_SUBAGENT_ROLE: role,
+    PHILBY_FRAME: frame,
+    PHILBY_ROOT: root,
+    TMUX_PANE: pane,
+  } = process.env;
+  const renderWorker = frame && role === 'worker' &&
+    /^render-\d{8}-\d{6}$/.test(name) && verifyCmd === `make render-check RUN=tmp/${name}`;
   const report = process.env.PHILBY_SUBAGENT_REPORT;
   const reportPath = report && absolutePath(report);
   const pending = new Map();
   const touched = new Set();
   let verifyStatus = '';
+  let active = false;
+  let stopping = false;
+
+  if (renderWorker) {
+    pi.on('agent_start', (_event, ctx) => {
+      active = true;
+      renderWidget(ctx);
+    });
+  }
 
   function renderWidget(ctx) {
     if (!ctx?.hasUI || !ctx.ui?.setWidget) return;
-    const lines = [];
+    const lines = active ? ['⚡'] : [];
     if (touched.size > 0) {
       const list = [...touched].slice(-5).join(', ');
       lines.push(`touched (${touched.size}): ${list}`);
@@ -120,11 +138,15 @@ export default function (pi) {
     if (changed) renderWidget(ctx);
   });
 
-  pi.on('agent_settled', async (event) => {
+  pi.on('agent_settled', async (event, ctx) => {
+    if (stopping || !name || !role) return;
     const socketPath = process.env.PHILBY_NOTIFY_SOCKET;
-    const name = process.env.PHILBY_SUBAGENT_NAME;
-    const role = process.env.PHILBY_SUBAGENT_ROLE;
-    if (!socketPath || !name || !role) return;
+    const stop = renderWorker && root && /^%\d+$/.test(pane);
+    stopping = stop;
+    if (active) {
+      active = false;
+      renderWidget(ctx);
+    }
     const status = event?.aborted ? 'aborted' : 'finished';
     const target =
       process.env.PHILBY_SUBAGENT_REPORT ||
@@ -133,6 +155,16 @@ export default function (pi) {
     const content = target
       ? `Subagent ${name} (${role}) ${status}. Output: ${target}`
       : `Subagent ${name} (${role}) ${status}.`;
-    await send(socketPath, content);
+    try {
+      if (socketPath) await send(socketPath, content);
+    } finally {
+      if (stop) {
+        const result = await pi.exec('make', [
+          '--no-print-directory', '-f', `${root}/shared/Makefile`, 'subagent-stop',
+          `id=${frame}`, `PANE=${pane}`,
+        ]);
+        if (result.code !== 0) throw new Error(`subagent-stop failed: ${result.stderr}`);
+      }
+    }
   });
 }

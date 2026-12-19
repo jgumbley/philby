@@ -47,6 +47,70 @@ fn action_target(page: &str, name: &str) -> Result<String> {
     Ok(format!("wiki-action-{page}..{name}"))
 }
 
+fn hex_byte(bytes: &mut std::str::Bytes<'_>) -> Option<u8> {
+    let high = char::from(bytes.next()?).to_digit(16)?;
+    let low = char::from(bytes.next()?).to_digit(16)?;
+    Some((high * 16 + low) as u8)
+}
+
+fn decode_path(path: &str) -> Option<String> {
+    let mut bytes = path.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            decoded.push(hex_byte(&mut bytes)?);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn asset_name(target: &str) -> Option<String> {
+    let relative = target.strip_prefix("../assets/")?;
+    decode_path(relative.split(['?', '#']).next()?)
+}
+
+fn canonical_child(root: &Path, relative: &str) -> Option<PathBuf> {
+    storage::path(root, relative).ok()?.canonicalize().ok()
+}
+
+fn asset(frame: &Path, target: &str) -> Option<String> {
+    let root = canonical_child(frame, "wiki/assets")?;
+    let path = canonical_child(&root, &asset_name(target)?)?;
+    Some(path)
+        .filter(|file| file.starts_with(root) && file.is_file())
+        .and_then(|file| file.into_os_string().into_string().ok())
+}
+
+fn play_video(path: &str) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let split = Command::new("swaymsg")
+        .args(["split", "h"])
+        .output()
+        .map_err(|error| format!("Could not launch swaymsg: {error}"))?;
+    if !split.status.success() {
+        return Err(format!("swaymsg split h failed ({})", split.status));
+    }
+    let mut child = Command::new("mpv")
+        .args(["--gpu-context=wayland", "--no-terminal", "--", path])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not launch mpv: {error}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn is_mp4(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
 impl FrameEditor {
     pub fn from_env() -> Option<Self> {
         let id = env::var_os("PHILBY_FRAME").filter(|id| !id.is_empty())?;
@@ -98,20 +162,54 @@ impl FrameEditor {
         Ok(())
     }
 
-    fn start_pane(&self, pane: &str, target: &str) -> Result<std::process::Output> {
-        Command::new("make")
+    pub fn preview_action(&self, page: &Page, name: &str) -> Result<()> {
+        self.preview("action", &action_target(&page.name, name)?)
+    }
+
+    pub fn open_asset(&self, target: &str, preview: bool) -> Option<Result<()>> {
+        let file = asset(&self.frame, target);
+        if let Some(path) = file.as_deref().filter(|path| is_mp4(path)) {
+            return Some(play_video(path));
+        }
+        preview.then(|| match file {
+            Some(path) => self.preview("file", &path),
+            None => self.preview("missing", target),
+        })
+    }
+
+    pub fn preview(&self, kind: &str, value: &str) -> Result<()> {
+        let output = self
+            .make("preview")
+            .env("PREVIEW_KIND", kind)
+            .env("PREVIEW_VALUE", value)
+            .output()
+            .map_err(|error| format!("Could not launch preview: {error}"))?;
+        if !output.status.success() {
+            return Err(launch_error(&output.stderr, output.status));
+        }
+        Ok(())
+    }
+
+    fn make(&self, goal: &str) -> Command {
+        let mut command = Command::new("make");
+        command
             .current_dir(&self.frame)
-            .args(["--no-print-directory", "-s", "-f"])
+            .args(["-s", "--no-print-directory", "-f"])
             .arg(&self.makefile)
-            .arg("pane-start")
+            .arg(goal)
+            .env_remove("id")
+            .env_remove("MAKEFLAGS")
+            .env_remove("MFLAGS")
+            .env_remove("MAKEOVERRIDES");
+        command
+    }
+
+    fn start_pane(&self, pane: &str, target: &str) -> Result<std::process::Output> {
+        self.make("pane-start")
             .env("PANE", pane)
             .env("TARGET", target)
             .env("PANE_SOURCE", "shared")
             .env("PANE_LOG", "0")
-            .env_remove("id")
-            .env_remove("MAKEFLAGS")
-            .env_remove("MFLAGS")
-            .env_remove("MAKEOVERRIDES")
             .output()
             .map_err(|error| format!("Could not launch pane: {error}"))
     }
@@ -352,6 +450,7 @@ fn decode_byte(byte: u8) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{screen, start_location, Graph, KeyCode, Viewer};
     use super::{
         decode_base64url, edit_diff_prompt, encode_base64url, extract_json_string, unified_diff,
         FrameEditor, Page,
@@ -365,6 +464,173 @@ mod tests {
             panes: frame.join("panes"),
             tmux_frame: None,
         }
+    }
+
+    fn preview_viewer(frame: &Path, content: &str) -> Viewer {
+        let editor = test_editor(frame, "launcher.mk");
+        fs::write(
+            &editor.makefile,
+            "preview:\n\t@test '$(origin PREVIEW_VALUE)' = environment\n\t@printenv PREVIEW_KIND PREVIEW_VALUE > result\n",
+        )
+        .unwrap();
+        let mut graph = Graph::default();
+        let page = Page::parse("pages", "note".into(), content.into()).unwrap();
+        graph.pages.insert(page.key(), page);
+        Viewer {
+            graph,
+            editor: Some(editor),
+            preview: true,
+            location: Default::default(),
+            history: Vec::new(),
+            selected: None,
+            view: screen::Viewport::new(60, 24),
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn mouse_previews_without_navigation_and_enter_opens_pages_and_previews_actions() {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let frame = tempfile::tempdir().unwrap();
+        let root = frame.path();
+        let mut viewer = preview_viewer(root, "[Run](make:check) [Bad](make:--eval)");
+        let catalogue = viewer.document(60);
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 4,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        viewer.mouse(click, &catalogue);
+        let result = || fs::read_to_string(root.join("result")).unwrap();
+        assert_eq!(result(), "page\npages/note\n");
+        assert!(viewer.location.page.is_none());
+        viewer.key(KeyCode::Tab, &catalogue, root);
+        viewer.key(KeyCode::Enter, &catalogue, root);
+        assert_eq!(viewer.location.page.as_deref(), Some("pages/note"));
+        let article = viewer.document(60);
+        viewer.key(KeyCode::Tab, &article, root);
+        viewer.key(KeyCode::Enter, &article, root);
+        assert_eq!(result(), "action\nwiki-action-note..check\n");
+        viewer.activate(Some(1), &article, true);
+        assert!(viewer.message.contains("named Make target"));
+        assert_eq!(result(), "action\nwiki-action-note..check\n");
+    }
+
+    #[test]
+    fn mp4_click_and_enter() {
+        if std::env::var_os("GRAPHWIKI_VIDEO_TEST").is_some() {
+            return check_video_routes();
+        }
+        let frame = tempfile::tempdir().unwrap();
+        executable(
+            &frame.path().join("swaymsg"),
+            "[ ! -f fail ] || exit 1; echo \"$@\" >> played",
+        );
+        executable(&frame.path().join("mpv"), "printf '%s\\n' \"$@\" >> played");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "viewer::editor::tests::mp4_click_and_enter"])
+            .current_dir(frame.path())
+            .env("GRAPHWIKI_VIDEO_TEST", "1")
+            .env("PATH", frame.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(frame.path().join("played").exists());
+    }
+
+    fn check_video_routes() {
+        let wiki = tempfile::tempdir().unwrap();
+        let root = wiki.path().canonicalize().unwrap();
+        let mut viewer = preview_viewer(&root, "[clip](../assets/a%20b.Mp4?x=1#t=2)");
+        let file = root.join("wiki/assets/a b.Mp4");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "data").unwrap();
+        viewer.location.page = Some("pages/note".into());
+        let article = viewer.document(60);
+        let launch = format!(
+            "split h\n--gpu-context=wayland\n--no-terminal\n--\n{}\n",
+            file.display()
+        );
+        viewer.activate(Some(0), &article, true);
+        expect_launch(&launch);
+        viewer.key(KeyCode::Tab, &article, &root);
+        viewer.key(KeyCode::Enter, &article, &root);
+        expect_launch(&launch.repeat(2));
+        fs::write("fail", "").unwrap();
+        viewer.activate(Some(0), &article, true);
+        assert!(viewer.message.contains("swaymsg"));
+        assert!(!root.join("result").exists());
+    }
+
+    fn expect_launch(expected: &str) {
+        for _ in 0..100 {
+            if fs::read_to_string("played").unwrap() == expected {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_to_string("played").unwrap(), expected);
+    }
+
+    #[test]
+    fn preview_start_and_article_links_preserve_literal_values() {
+        let frame = tempfile::tempdir().unwrap();
+        let root = frame.path();
+        let mut viewer = preview_viewer(
+            root,
+            "![](../assets/a%20b.png) [sound](../assets/a.mp3#t=1) [[Absent]] [web](https://example.org/?a=$(literal)&b=2)",
+        );
+        let assets = root.join("wiki/assets");
+        fs::create_dir_all(&assets).unwrap();
+        let assets = assets.canonicalize().unwrap();
+        assert!(start_location(&viewer.graph, Some("note".into())).is_err());
+        viewer.location = start_location(&viewer.graph, Some("pages/note".into())).unwrap();
+        let article = viewer.document(60);
+        assert!(article.rows.iter().flatten().any(|c| c.link == Some(0)));
+        for (i, name) in ["a b.png", "a.mp3"].iter().enumerate() {
+            let file = assets.join(name);
+            fs::write(&file, "data").unwrap();
+            viewer.activate(Some(i), &article, false);
+            assert!(viewer.message.contains("Unresolved link"));
+            viewer.activate(Some(i), &article, true);
+            assert_eq!(
+                fs::read_to_string(root.join("result")).unwrap(),
+                format!("file\n{}\n", file.display())
+            );
+        }
+        viewer.activate(Some(2), &article, true);
+        let result = || fs::read_to_string(root.join("result")).unwrap();
+        assert_eq!(result(), "missing\nAbsent\n");
+        viewer.activate(Some(3), &article, true);
+        assert_eq!(result(), "web\nhttps://example.org/?a=$(literal)&b=2\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assets_reject_non_files_traversal_and_symlinks() {
+        use std::os::unix::fs::symlink;
+        let frame = tempfile::tempdir().unwrap();
+        let root = frame.path();
+        let assets = root.join("wiki/assets");
+        fs::create_dir_all(assets.join("dir")).unwrap();
+        let secret = root.join("wiki/secret");
+        fs::write(&secret, "private").unwrap();
+        symlink(&secret, assets.join("link.MP4")).unwrap();
+        for path in [
+            "../assets/link.MP4",
+            "../assets/dir",
+            "../assets/../secret",
+            "../assets/%2e%2e%2fsecret",
+            "../secret",
+            "../assets/missing",
+            secret.to_str().unwrap(),
+        ] {
+            assert_eq!(super::asset(root, path), None);
+        }
+        fs::remove_dir_all(&assets).unwrap();
+        symlink(root.join("wiki"), assets).unwrap();
+        assert_eq!(super::asset(root, "../assets/secret"), None);
     }
 
     #[test]
@@ -498,15 +764,23 @@ mod tests {
         let frame = tempfile::tempdir().unwrap();
         let editor = test_editor(frame.path(), "missing.mk");
         let captured = frame.path().join("input.txt");
-        executable(
-            &editor.panes,
-            &format!("[ \"$1\" = input ] && cat > '{}'", captured.display()),
-        );
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/panes");
+        std::os::unix::fs::symlink(fixture, &editor.panes).unwrap();
         let page = Page::parse("pages", "moment-bank-repose".into(), String::new()).unwrap();
         editor.send_action(&page, "moment-baku").unwrap();
         let text = fs::read_to_string(captured).unwrap();
         assert!(text.contains("make moment-baku PAGE=moment-bank-repose"));
         assert!(text.contains("show_image"));
         assert!(editor.send_action(&page, "../bad").is_err());
+        let mut viewer = preview_viewer(frame.path(), "[Draw](frame:draw)");
+        viewer.location.page = Some("pages/note".into());
+        let article = viewer.document(60);
+        viewer.activate(Some(0), &article, true);
+        let prompt = fs::read_to_string(frame.path().join("input.txt")).unwrap();
+        assert!(prompt.contains("make draw PAGE=note"));
+        assert_eq!(
+            fs::read_to_string(frame.path().join("result")).unwrap(),
+            "frame\n📡 Sent draw to frame\n"
+        );
     }
 }

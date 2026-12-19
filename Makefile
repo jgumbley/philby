@@ -72,7 +72,11 @@ units: build
 	@node --test $(UNIT_TESTS:%.ts=dist/%.js)
 	@$(MAKE) --no-print-directory -C tmux units
 	$(success)
-test: units lint
+.PHONY: subagent-notify-test
+subagent-notify-test:
+	@node --test test/subagent-notify.test.mjs
+test: units lint subagent-notify-test
+	@$(MAKE) --no-print-directory -f shared/Makefile preview-test
 	@node --test $(patsubst %.ts,dist/%.js,$(filter-out $(UNIT_TESTS),$(wildcard test/*.test.ts)))
 	@$(MAKE) --no-print-directory -C tmux acceptance
 	@$(MAKE) --no-print-directory -C shared/ocr test
@@ -91,6 +95,5 @@ ingest:
 	$(copy_digest)
 	$(success)
 clean:
-	@cargo clean
-	rm -rf node_modules dist shared/browser/dist package-lock.json
+	rm -rf target node_modules dist shared/browser/dist package-lock.json
 	$(success)

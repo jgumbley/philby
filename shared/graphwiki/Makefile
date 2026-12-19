@@ -35,6 +35,7 @@ $(BIN): $(RUST_SOURCES)
 wiki-context wiki-publish wiki-index wiki-lint wiki-journal wiki-browse wiki-edit: $(BIN)
 	@"$(BIN)" $(@:wiki-%=%)
 
+wiki-pane-view: export PHILBY_WIKI_PREVIEW := 1
 wiki-pane-view:
 	@[[ -n "$${PHILBY_FRAME:-}" && "$$PWD" -ef "$${PHILBY_FRAMES_DIR:?}/$$PHILBY_FRAME" ]] || { echo 'The wiki pane must run in its owning frame' >&2; exit 1; }
 	@if [[ ! -e wiki && ! -L wiki ]]; then mkdir -p wiki/pages; fi

@@ -41,6 +41,45 @@ test('terminal wrapper preserves literal arguments, supplies a TTY and propagate
   assert.ok(output.endsWith(literal),JSON.stringify(output));
   await assert.rejects(run(...terminalCommand([process.execPath,'-e','process.exit(17)'])),/: 17\n/);
 });
+test('visiting dream and notify acknowledges their bells independently',async()=>{
+  const inbox=join(directory,'notification state');
+  mkdirSync(inbox);
+  const display=await tmux('-f','tmux/philby.conf','new-session','-d','-P','-F','#{session_name}','-n','dream');
+  let output='';
+  const client=spawn(...terminalCommand(['env','-u','TMUX','tmux','-L',socket,'attach','-t',display.trim()]),{env:{...env,TERM:'xterm'}});
+  client.stdout.setEncoding('utf8').on('data',data=>output+=data);
+  try {
+    await tmux('set','-w','@philby_frame','dream',';','set','-w','@philby_agent','1',';','set','-w','@philby_working','1');
+    assert.match(await tmux('display-message','-p','#{E:window-status-format}'),/🌙 dream/);
+    await tmux('set','-wu','@philby_working');
+    assert.match(await tmux('display-message','-p','#{E:window-status-format}'),/🌙 dream/);
+    await tmux('set','@philby_notify_dir',inbox,';','new-window','-d','-n','notify');
+    await tmux('set','-wt',':notify','@philby_frame','notify',';','set','-wt',':notify','@philby_agent','1');
+    await until(async()=>output.includes('🕊'));
+    writeFileSync(join(inbox,'inbox.log'),'test\n');
+    await until(async()=>output.includes('🔔'));
+    output='';
+    await tmux('select-window','-t',':notify');
+    await until(async()=>output.includes('🕊'));
+    assert.ok(existsSync(join(inbox,'seen')));
+    const dream=join(directory,'dream state');
+    mkdirSync(dream);
+    writeFileSync(join(dream,'seen'),'');
+    output='';
+    await tmux('set','-wt',':dream','@philby_dream_dir',dream);
+    await until(async()=>output.includes('🌙'));
+    output='';
+    writeFileSync(join(dream,'inbox.log'),'test\n');
+    await until(async()=>output.includes('🔔'));
+    output='';
+    await tmux('select-window','-t',':dream');
+    await until(async()=>output.includes('🌙'));
+    assert.ok(statSync(join(dream,'seen')).mtimeMs>=statSync(join(dream,'inbox.log')).mtimeMs);
+  } finally {
+    spawnSync('tmux',['-L',socket,'kill-server']);
+    client.kill();
+  }
+});
 test('configured panes use their frame environment and return only when the frame reopens',async()=>{
   const first="first 'value' $HOME `literal` $(literal)",second='second invocation';
   const frameEnv=(value?:string):NodeJS.ProcessEnv=>({...env,PHILBY_LAUNCH_VALUE:value});
@@ -491,9 +530,9 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await until(async()=>(await tmux('display-message','-p','-t',failed.pane,'#{pane_dead}')).trim()==='1');
     await confirm(failed.pane,'Kill pane failed?');
     await until(async()=>!(await viewIds()).includes(failed.pane));
-    const browser=async(name:string,command:string[])=>JSON.parse(await run(process.execPath,['--input-type=module','-e',`import {openBrowser} from './dist/tmux/index.js';console.log(JSON.stringify(openBrowser(${JSON.stringify(name)},${JSON.stringify(command)},process.cwd())))`])).pane as string;
-    const chrome=await browser('chrome',['sleep','120']);
-    const firefox=await browser('firefox',['sh','-c','exit 1']);
+    const service=async(name:string,command:string[])=>JSON.parse(await run(process.execPath,['--input-type=module','-e',`import {openService} from './dist/tmux/index.js';console.log(JSON.stringify(openService(${JSON.stringify(name)},${JSON.stringify(command)},process.cwd())))`])).pane as string;
+    const chrome=await service('chrome',['sleep','120']);
+    const firefox=await service('firefox',['sh','-c','exit 1']);
     await until(async()=>(await tmux('display-message','-p','-t',firefox,'#{pane_dead}')).trim()==='1');
     await prompt(firefox,'Kill pane firefox?');
     await key('\r');
@@ -504,6 +543,9 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await prompt(chrome,'Kill pane chrome?');
     terminal.stdin!.write('\x03');
     await until(async()=>!(await viewIds()).includes(chrome));
+    const game=await service('openmw',['sleep','120']);
+    await confirm(game,'Kill pane openmw?');
+    await until(async()=>!(await viewIds()).includes(game));
     const orphan=await start('neighbor','orphan');
     const shell=(await tmux('new-window','-dP','-F','#{pane_id}','-t','philby:','-n','shell','sleep','120')).trim();
     const status=await request('neighbor',{op:'status'});

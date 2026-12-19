@@ -1,4 +1,3 @@
-mod browser;
 mod close;
 mod confirm;
 mod git_picker;
@@ -10,6 +9,7 @@ mod kitty_route;
 mod orchestrate;
 mod pane_run;
 mod select;
+mod service;
 mod subagent;
 mod terminal;
 mod tmux;
@@ -33,8 +33,8 @@ fn run_tmux(refs: &[&str]) -> Result<bool, String> {
                 .map_err(|e| e.to_string())?;
             print!("{json}");
         }
-        ["browser-views", server, root] => {
-            let json = serde_json::to_string(&tmux::browser_views(server, Path::new(root))?)
+        ["service-views", server, root] => {
+            let json = serde_json::to_string(&tmux::service_views(server, Path::new(root))?)
                 .map_err(|e| e.to_string())?;
             print!("{json}");
         }
@@ -123,49 +123,41 @@ fn read_stdin_json<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     serde_json::from_str(&input).map_err(|e| e.to_string())
 }
 
-fn run_browser(refs: &[&str]) -> Result<bool, String> {
+fn run_service(refs: &[&str]) -> Result<bool, String> {
     match refs {
-        ["open-browser"] => {
-            let req: browser::OpenBrowserRequest = read_stdin_json()?;
-            let res = browser::open_browser(&req)?;
+        ["open-service"] => {
+            let req: service::OpenServiceRequest = read_stdin_json()?;
+            let res = service::open_service(&req)?;
             print!(
                 "{}",
                 serde_json::to_string(&res).map_err(|e| e.to_string())?
             );
         }
-        ["close-browser-pane", server, root, runtime_dir, name, pane, pid] => {
-            let ctx = browser::BrowserCtx {
+        [action @ ("close-service-pane" | "terminate-service"), server, root, runtime_dir, name, pane, pid] =>
+        {
+            let ctx = service::ServiceCtx {
                 server,
                 root: Path::new(root),
                 runtime_dir: Path::new(runtime_dir),
             };
-            let target = browser::BrowserTarget {
+            let target = service::ServiceTarget {
                 name,
                 pane,
                 pid: pid.parse::<u32>().map_err(|e| e.to_string())?,
             };
-            browser::close_browser_pane(&ctx, &target)?;
+            if *action == "close-service-pane" {
+                service::close_service_pane(&ctx, &target)?;
+            } else {
+                service::terminate_service(&ctx, &target)?;
+            }
         }
-        ["terminate-browser", server, root, runtime_dir, name, pane, pid] => {
-            let ctx = browser::BrowserCtx {
+        ["close-services", server, root, runtime_dir] => {
+            let ctx = service::ServiceCtx {
                 server,
                 root: Path::new(root),
                 runtime_dir: Path::new(runtime_dir),
             };
-            let target = browser::BrowserTarget {
-                name,
-                pane,
-                pid: pid.parse::<u32>().map_err(|e| e.to_string())?,
-            };
-            browser::terminate_browser(&ctx, &target)?;
-        }
-        ["close-browsers", server, root, runtime_dir] => {
-            let ctx = browser::BrowserCtx {
-                server,
-                root: Path::new(root),
-                runtime_dir: Path::new(runtime_dir),
-            };
-            browser::close_browsers(&ctx)?;
+            service::close_services(&ctx)?;
         }
         _ => return Ok(false),
     }
@@ -211,7 +203,7 @@ fn run() -> Result<(), String> {
         || run_subagent(&refs)?
         || run_terminal(&refs)?
         || run_orchestrate(&refs)?
-        || run_browser(&refs)?
+        || run_service(&refs)?
     {
         return Ok(());
     }

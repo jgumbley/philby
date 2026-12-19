@@ -4,10 +4,14 @@ import { paths } from './store.js';
 export type Command = { op: string; [key: string]: unknown };
 export async function running(id:string) {try {return await request(id,{op:'status'});}catch(e){if(['ENOENT','ECONNREFUSED'].includes((e as NodeJS.ErrnoException).code || ''))return undefined;throw e;}}
 export function request(id: string, command: Command): Promise<any> {
+  return requestSocket(paths(id).socket, command, 'Frame', command.op==='close'||command.op==='new'?90000:15000);
+}
+export function requestSocket(path: string, command: Command, name: string, timeout: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const socket = createConnection(paths(id).socket);
+    const socket = createConnection(path);
+    socket.setEncoding('utf8');
     let data = '';
-    socket.setTimeout(command.op==='close'||command.op==='new'?90000:15000, () => socket.destroy(Error('Frame command timed out')));
+    socket.setTimeout(timeout, () => socket.destroy(Error(`${name} command timed out`)));
     socket.on('connect', () => socket.write(JSON.stringify(command) + '\n'));
     socket.on('data', chunk => {
       data += chunk;
@@ -17,7 +21,7 @@ export function request(id: string, command: Command): Promise<any> {
       }
     });
     socket.on('error', reject);
-    socket.on('end', () => { if (!data.includes('\n')) reject(Error('Frame closed before acknowledgement')); });
+    socket.on('end', () => { if (!data.includes('\n')) reject(Error(`${name} closed before acknowledgement`)); });
   });
 }
 export async function listen(id: string, operation: (cmd: Command) => Promise<unknown>): Promise<Server> {

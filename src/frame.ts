@@ -1,8 +1,9 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { createRegistry, defineExtension, defineTool, section, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation } from '@earendil-works/pi-durable';
-import { CodingTools } from '@earendil-works/pi-durable/tools';
+import { createRegistry, defineExtension, defineTool, wrapTool, section, configure, Harness, LiveDoc, InboxDoc, ResetEntry, type Conversation } from '@earendil-works/pi-durable';
+import { CodingTools, createBashTool, type BashToolInput } from '@earendil-works/pi-durable/tools';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
+import type { ToolResultMessage } from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { execFile } from 'node:child_process';
 import { extname, join, resolve, sep } from 'node:path';
@@ -87,6 +88,49 @@ function checkImageFile(path:string) {
   if(stat.size>10*1024*1024) throw Error('Image exceeds 10 MiB');
   return stat;
 }
+function readImage(directory:string,path:string) {
+  const {filePath,mimeType}=frameImage(directory,path);
+  return {filePath,image:{type:'image' as const,data:readFileSync(filePath).toString('base64'),mimeType}};
+}
+export async function describeImage(models:Models,directory:string,path:string,target:string,prompt?:string) {
+  const {provider,modelId}=modelReference(target);
+  const model=models.getModel(provider,modelId);
+  if(!model) throw Error(`Unknown image model: ${target}`);
+  if(!model.input.includes('image')) throw Error(`${target} does not accept images`);
+  const {image,filePath}=readImage(directory,path);
+  const text=prompt?.trim() || 'Describe the image in detail, including visible text.';
+  const response=await models.completeSimple(model,{
+    messages:[{role:'user',content:[{type:'text',text},image],timestamp:Date.now()}]
+  },{signal:AbortSignal.timeout(90_000)});
+  if(response.stopReason!=='stop') throw Error(response.errorMessage || `Image analysis ended: ${response.stopReason}`);
+  const description=response.content.filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
+  if(!description) throw Error(`${target} returned no image description`);
+  return {text:description,filePath};
+}
+function imageResult(directory:string,path:string,text:string) {
+  const {filePath,image}=readImage(directory,path);
+  const output:ToolResultMessage['content']=[];
+  if(text) output.push({type:'text',text});
+  output.push(image);
+  return {output,details:{path:filePath}};
+}
+function bashWithImage(directory:string) {
+  return wrapTool(createBashTool(),bash=>({
+    ...bash,
+    parameters:{
+      ...bash.parameters,
+      properties:{
+        ...bash.parameters.properties as object,
+        image:{type:'string',minLength:1,description:'Image path relative to the frame. On success, display it inline and return it with the command output.'}
+      }
+    },
+    async execute({image,...args}:BashToolInput & {image?:string},api,context) {
+      const result=await bash.execute(args,api,context);
+      if(image===undefined || result.kind || result.isError) return result;
+      return {...result,...imageResult(directory,image,api.retainedOutput().text)};
+    }
+  }));
+}
 export class Frame {
   models!: Models;
   harness!: Harness;
@@ -128,28 +172,28 @@ export class Frame {
       p.env = new NodeExecutionEnv({cwd:dirs.tools, shellEnv:environment});
       const showImage = defineTool({
         name: 'show_image',
-        description: 'Display an image file inline in the Philby TUI using Kitty graphics protocol.',
+        description: 'Display a frame image inline. For text-only models, set target to send just this image and prompt to a vision model and receive text instead of pixels.',
         parameters: {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Path to the image file' },
+            target: {type:'string',description:'Vision provider/model-id, e.g. openrouter/z-ai/glm-5.3-flash'},
+            prompt: {type:'string',description:'Question for the target model. Defaults to a detailed description.'},
           },
           required: ['path'],
         } as const,
         async execute(args) {
-          const { path } = args as { path: string };
-          const {filePath,mimeType}=frameImage(dirs.tools,path);
-          return {
-            output: [
-              { type: 'text', text: `Displayed ${path}` },
-              { type: 'image', data: readFileSync(filePath).toString('base64'), mimeType },
-            ],
-            details: { path: filePath },
-          };
+          const {path,target,prompt}=args as {path:string;target?:string;prompt?:string};
+          if(target!==undefined) {
+            const {text,filePath}=await describeImage(p.models,dirs.tools,path,target,prompt);
+            return {output:[{type:'text' as const,text}],details:{path:filePath}};
+          }
+          if(prompt!==undefined) throw Error('Supply target with prompt');
+          return imageResult(dirs.tools,path,`Displayed ${path}`);
         },
       });
       const registry = createRegistry(); registry.install(CodingTools);
-      registry.install(defineExtension({name:'philby', tools:[showImage], hooks:[frameContext], sections:[
+      registry.install(defineExtension({name:'philby', tools:[showImage], wraps:[bashWithImage(dirs.tools)], hooks:[frameContext], sections:[
         section('frame-guidance', () => p.configuration.guidance || undefined,{tag:false}),
         section('frame-scope', () => p.configuration.scope || undefined,{tag:false}),
         section('shared-makefile', () => p.configuration.sharedMakefile),

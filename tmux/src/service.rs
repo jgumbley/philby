@@ -8,24 +8,24 @@ use std::{
 };
 
 use crate::tmux::{
-    browser_views, create_window, install_controls, opening_lock, pane_list, short_hash, tmux,
-    BrowserView, WindowSpec,
+    create_window, focus_pane, install_controls, opening_lock, pane_list, service_views,
+    service_window, short_hash, tmux, ServiceView, WindowSpec,
 };
 
-pub struct BrowserCtx<'a> {
+pub struct ServiceCtx<'a> {
     pub server: &'a str,
     pub root: &'a Path,
     pub runtime_dir: &'a Path,
 }
 
-pub struct BrowserTarget<'a> {
+pub struct ServiceTarget<'a> {
     pub name: &'a str,
     pub pane: &'a str,
     pub pid: u32,
 }
 
 #[derive(Deserialize)]
-pub struct OpenBrowserRequest {
+pub struct OpenServiceRequest {
     pub server: String,
     pub root: String,
     pub frames_root: String,
@@ -33,28 +33,22 @@ pub struct OpenBrowserRequest {
     pub name: String,
     pub cwd: String,
     pub command: Vec<String>,
+    pub focus: bool,
     pub new_window_cmd: String,
 }
 
 #[derive(Serialize)]
-pub struct OpenBrowserResult {
+pub struct OpenServiceResult {
     pub pane: String,
     pub started: bool,
 }
 
-fn validate_browser_name(name: &str) -> Result<(), String> {
-    if name != "chrome" && name != "firefox" {
-        return Err("Expected chrome or firefox".into());
-    }
-    Ok(())
-}
-
-fn browser_socket(runtime_dir: &Path, server: &str, name: &str) -> PathBuf {
+fn service_socket(runtime_dir: &Path, server: &str, name: &str) -> PathBuf {
     let key = format!("{server}:{name}");
     runtime_dir.join(format!("@b{}.sock", short_hash(&key, 16)))
 }
 
-fn kill_browser(view: &BrowserView) -> Result<(), String> {
+fn kill_service(view: &ServiceView) -> Result<(), String> {
     if view.dead {
         return Ok(());
     }
@@ -68,9 +62,10 @@ fn kill_browser(view: &BrowserView) -> Result<(), String> {
     Ok(())
 }
 
-fn create_browser_window(
-    req: &OpenBrowserRequest,
+fn create_service_window(
+    req: &OpenServiceRequest,
     title: &str,
+    marker: &str,
     cmd_refs: &[&str],
 ) -> Result<String, String> {
     let root = Path::new(&req.root);
@@ -82,7 +77,7 @@ fn create_browser_window(
     )?;
     let windows = String::from_utf8_lossy(&output.stdout);
     if windows.trim().split('\n').any(|w| w == title) {
-        return Err(format!("Window {title} is not an owned browser service"));
+        return Err(format!("Window {title} is not an owned service"));
     }
     let spec = WindowSpec {
         name: title,
@@ -94,21 +89,14 @@ fn create_browser_window(
     tmux(
         &req.server,
         root,
-        &[
-            "set-option",
-            "-p",
-            "-t",
-            &pane,
-            "@philby_browser",
-            &req.name,
-        ],
+        &["set-option", "-p", "-t", &pane, marker, &req.name],
         false,
     )?;
     Ok(pane)
 }
 
-fn respawn_browser_pane(
-    req: &OpenBrowserRequest,
+fn respawn_service_pane(
+    req: &OpenServiceRequest,
     pane: &str,
     cmd_refs: &[&str],
 ) -> Result<(), String> {
@@ -118,7 +106,7 @@ fn respawn_browser_pane(
     Ok(())
 }
 
-fn focus_browser_pane(req: &OpenBrowserRequest, pane: &str, title: &str) -> Result<(), String> {
+fn configure_service_pane(req: &OpenServiceRequest, pane: &str, title: &str) -> Result<(), String> {
     let root = Path::new(&req.root);
     tmux(
         &req.server,
@@ -145,43 +133,44 @@ fn focus_browser_pane(req: &OpenBrowserRequest, pane: &str, title: &str) -> Resu
         Path::new(&req.frames_root),
         &req.new_window_cmd,
     )?;
-    tmux(&req.server, root, &["select-window", "-t", pane], false)?;
-    tmux(&req.server, root, &["select-pane", "-t", pane], false)?;
+    if req.focus {
+        focus_pane(&req.server, root, pane)?;
+    }
     Ok(())
 }
 
-pub fn open_browser(req: &OpenBrowserRequest) -> Result<OpenBrowserResult, String> {
-    validate_browser_name(&req.name)?;
+pub fn open_service(req: &OpenServiceRequest) -> Result<OpenServiceResult, String> {
+    let (title, marker) =
+        service_window(&req.name).ok_or_else(|| format!("Unknown service {}", req.name))?;
     if req.command.len() < 2 {
-        return Err("Browser service requires a command and arguments".into());
+        return Err("Service requires a command and arguments".into());
     }
     let _lock = opening_lock(Path::new(&req.runtime_dir))?;
     let root = Path::new(&req.root);
-    let views: Vec<BrowserView> = browser_views(&req.server, root)?
+    let views: Vec<ServiceView> = service_views(&req.server, root)?
         .into_iter()
         .filter(|v| v.name == req.name)
         .collect();
     if views.len() > 1 {
-        return Err(format!("Multiple browser service panes for {}", req.name));
+        return Err(format!("Multiple service panes for {}", req.name));
     }
-    let title = format!("@browser-{}", req.name);
     let cmd_refs: Vec<&str> = req.command.iter().map(String::as_str).collect();
     let (pane, started) = match views.first() {
         Some(view) => {
             if view.dead {
-                respawn_browser_pane(req, &view.pane, &cmd_refs)?;
+                respawn_service_pane(req, &view.pane, &cmd_refs)?;
             }
             (view.pane.clone(), view.dead)
         }
-        None => (create_browser_window(req, &title, &cmd_refs)?, true),
+        None => (create_service_window(req, title, marker, &cmd_refs)?, true),
     };
-    focus_browser_pane(req, &pane, &title)?;
-    Ok(OpenBrowserResult { pane, started })
+    configure_service_pane(req, &pane, title)?;
+    Ok(OpenServiceResult { pane, started })
 }
 
-pub fn close_browser_pane(ctx: &BrowserCtx<'_>, target: &BrowserTarget<'_>) -> Result<(), String> {
+pub fn close_service_pane(ctx: &ServiceCtx<'_>, target: &ServiceTarget<'_>) -> Result<(), String> {
     let _lock = opening_lock(ctx.runtime_dir)?;
-    let views = browser_views(ctx.server, ctx.root)?;
+    let views = service_views(ctx.server, ctx.root)?;
     let Some(view) = views
         .into_iter()
         .find(|v| v.name == target.name && v.pane == target.pane)
@@ -191,17 +180,17 @@ pub fn close_browser_pane(ctx: &BrowserCtx<'_>, target: &BrowserTarget<'_>) -> R
             return Ok(());
         }
         return Err(format!(
-            "Pane {} is not an owned {} browser service",
+            "Pane {} is not an owned {} service",
             target.pane, target.name
         ));
     };
     if view.pid != target.pid {
         return Err(format!(
-            "Pane {} is not the expected {} browser service process",
+            "Pane {} is not the expected {} service process",
             target.pane, target.name
         ));
     }
-    kill_browser(&view)?;
+    kill_service(&view)?;
     let result = tmux(
         ctx.server,
         ctx.root,
@@ -209,7 +198,7 @@ pub fn close_browser_pane(ctx: &BrowserCtx<'_>, target: &BrowserTarget<'_>) -> R
         true,
     )?;
     if !result.status.success()
-        && browser_views(ctx.server, ctx.root)?
+        && service_views(ctx.server, ctx.root)?
             .iter()
             .any(|v| v.pane == target.pane)
     {
@@ -218,22 +207,22 @@ pub fn close_browser_pane(ctx: &BrowserCtx<'_>, target: &BrowserTarget<'_>) -> R
     Ok(())
 }
 
-pub fn terminate_browser(ctx: &BrowserCtx<'_>, target: &BrowserTarget<'_>) -> Result<(), String> {
+pub fn terminate_service(ctx: &ServiceCtx<'_>, target: &ServiceTarget<'_>) -> Result<(), String> {
     let _lock = opening_lock(ctx.runtime_dir)?;
-    let views = browser_views(ctx.server, ctx.root)?;
+    let views = service_views(ctx.server, ctx.root)?;
     let Some(view) = views
         .into_iter()
         .find(|v| v.name == target.name && v.pane == target.pane && v.pid == target.pid)
     else {
         return Err(format!(
-            "Pane {} is not the expected {} browser service process",
+            "Pane {} is not the expected {} service process",
             target.pane, target.name
         ));
     };
-    kill_browser(&view)
+    kill_service(&view)
 }
 
-fn disconnect_browser_socket(socket_path: &Path, name: &str) -> Result<(), String> {
+fn disconnect_service_socket(socket_path: &Path, name: &str) -> Result<(), String> {
     let mut stream = UnixStream::connect(socket_path).map_err(|e| e.to_string())?;
     let timeout = Some(Duration::from_secs(5));
     stream
@@ -248,14 +237,14 @@ fn disconnect_browser_socket(socket_path: &Path, name: &str) -> Result<(), Strin
     let mut line = String::new();
     let n = BufReader::new(stream).read_line(&mut line).map_err(|e| {
         if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut {
-            format!("Timed out disconnecting {name} browser service")
+            format!("Timed out disconnecting {name} service")
         } else {
             e.to_string()
         }
     })?;
     if n == 0 {
         return Err(format!(
-            "{name} browser service closed before disconnect acknowledgement"
+            "{name} service closed before disconnect acknowledgement"
         ));
     }
     parse_disconnect_response(&line, name)
@@ -271,16 +260,14 @@ fn parse_disconnect_response(line: &str, name: &str) -> Result<(), String> {
         .and_then(|v| v.get("disconnected"))
         .and_then(Value::as_bool);
     if disconnected != Some(true) {
-        return Err(format!(
-            "Invalid disconnect response from {name} browser service"
-        ));
+        return Err(format!("Invalid disconnect response from {name} service"));
     }
     Ok(())
 }
 
-fn fallback_terminate(ctx: &BrowserCtx<'_>, view: &BrowserView, first_error: String) -> String {
+fn fallback_terminate(ctx: &ServiceCtx<'_>, view: &ServiceView, first_error: String) -> String {
     let mut errors = vec![first_error];
-    let still_alive = browser_views(ctx.server, ctx.root)
+    let still_alive = service_views(ctx.server, ctx.root)
         .map(|views| {
             views
                 .iter()
@@ -288,30 +275,30 @@ fn fallback_terminate(ctx: &BrowserCtx<'_>, view: &BrowserView, first_error: Str
         })
         .unwrap_or(false);
     if still_alive {
-        let target = BrowserTarget {
+        let target = ServiceTarget {
             name: &view.name,
             pane: &view.pane,
             pid: view.pid,
         };
-        if let Err(err) = terminate_browser(ctx, &target) {
+        if let Err(err) = terminate_service(ctx, &target) {
             errors.push(err);
         }
     }
     format!(
-        "Failed to disconnect {}; unfinished work may have been interrupted. Inspect the page before retrying.\n{}",
+        "Failed to disconnect {}; unfinished work may have been interrupted. Inspect the application before retrying.\n{}",
         view.name,
         errors.join("\n")
     )
 }
 
-pub fn close_browsers(ctx: &BrowserCtx<'_>) -> Result<(), String> {
+pub fn close_services(ctx: &ServiceCtx<'_>) -> Result<(), String> {
     let mut failures = Vec::new();
-    for view in browser_views(ctx.server, ctx.root)?
+    for view in service_views(ctx.server, ctx.root)?
         .into_iter()
         .filter(|v| !v.dead)
     {
-        let sock = browser_socket(ctx.runtime_dir, ctx.server, &view.name);
-        if let Err(err) = disconnect_browser_socket(&sock, &view.name) {
+        let sock = service_socket(ctx.runtime_dir, ctx.server, &view.name);
+        if let Err(err) = disconnect_service_socket(&sock, &view.name) {
             failures.push(fallback_terminate(ctx, &view, err));
         }
     }

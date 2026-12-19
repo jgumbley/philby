@@ -7,6 +7,7 @@ use crate::{graph::Graph, page::Page};
 pub enum Target {
     Page(String),
     Web(String),
+    Asset(String),
     Make(String),
     Frame(String),
     Missing(String),
@@ -355,18 +356,30 @@ impl<'a> Markdown<'a> {
         }
     }
 
-    fn start(&mut self, tag: Tag, mut mark: Mark) {
-        if let Tag::Link {
-            link_type,
-            dest_url,
-            ..
-        } = &tag
-        {
-            let target = resolve(self.graph, self.page, *link_type, dest_url);
-            mark.link = Some(self.document.links.len());
-            self.document.links.push(target);
-            self.start_action(mark);
+    fn link_mark(&mut self, tag: &Tag, mut mark: Mark) -> Mark {
+        match tag {
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                let target = resolve(self.graph, self.page, *link_type, dest_url);
+                mark.link = Some(self.document.links.len());
+                self.document.links.push(target);
+                self.start_action(mark);
+            }
+            Tag::Image { dest_url, .. } if mark.link.is_none() => {
+                mark.link = Some(self.document.links.len());
+                self.document.links.push(media_target(dest_url));
+                self.document.append("🖼 ", mark);
+            }
+            _ => (),
         }
+        mark
+    }
+
+    fn start(&mut self, tag: Tag, mark: Mark) {
+        let mut mark = self.link_mark(&tag, mark);
         if mark.style != Style::Title {
             mark.style = style_of(&tag).unwrap_or(mark.style);
         }
@@ -471,22 +484,37 @@ fn scheme_target(target: &str) -> Option<Target> {
     if let Some(name) = target.strip_prefix("frame:") {
         return Some(Target::Frame(name.into()));
     }
+    web_target(target)
+}
+
+fn web_target(target: &str) -> Option<Target> {
     (target.starts_with("https://") || target.starts_with("http://"))
         .then(|| Target::Web(target.into()))
+}
+
+fn media_target(target: &str) -> Target {
+    if let Some(web) = web_target(target) {
+        return web;
+    }
+    if target.starts_with("../assets/") {
+        return Target::Asset(target.into());
+    }
+    Target::Missing(target.into())
 }
 
 fn resolve(graph: &Graph, page: &Page, kind: LinkType, target: &str) -> Target {
     if let Some(action) = scheme_target(target) {
         return action;
     }
-    let resolved = if matches!(kind, LinkType::WikiLink { .. }) {
-        graph.resolve(target)
-    } else {
-        relative(graph, page, target)
-    };
-    resolved
+    if matches!(kind, LinkType::WikiLink { .. }) {
+        return graph
+            .resolve(target)
+            .map(|p| Target::Page(p.key()))
+            .unwrap_or_else(|| Target::Missing(target.into()));
+    }
+    relative(graph, page, target)
         .map(|p| Target::Page(p.key()))
-        .unwrap_or_else(|| Target::Missing(target.into()))
+        .unwrap_or_else(|| media_target(target))
 }
 
 fn relative<'a>(graph: &'a Graph, page: &Page, target: &str) -> Option<&'a Page> {

@@ -43,7 +43,7 @@ pub struct FramePane {
 }
 
 #[derive(Serialize)]
-pub struct BrowserView {
+pub struct ServiceView {
     pub name: String,
     pub pane: String,
     pub pid: u32,
@@ -138,15 +138,24 @@ pub fn list_frame_panes(server: &str, root: &Path, id: &str) -> Result<Vec<Frame
     Ok(panes)
 }
 
-pub fn browser_views(server: &str, root: &Path) -> Result<Vec<BrowserView>, String> {
-    let format = "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}";
+pub fn service_window(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "chrome" => Some(("@browser-chrome", "@philby_browser")),
+        "firefox" => Some(("@browser-firefox", "@philby_browser")),
+        "openmw" => Some(("@openmw", "@philby_openmw")),
+        _ => None,
+    }
+}
+
+pub fn service_views(server: &str, root: &Path) -> Result<Vec<ServiceView>, String> {
+    let format = "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}#{@philby_openmw}";
     let stdout = pane_list(server, root, format)?;
     let mut views = Vec::new();
     for line in stdout.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() >= 5 && cols[0] == "philby" && (cols[4] == "chrome" || cols[4] == "firefox") {
-            let pid = cols[2].parse::<u32>().unwrap_or(0);
-            views.push(BrowserView {
+        if cols.len() >= 5 && cols[0] == "philby" && service_window(cols[4]).is_some() {
+            let pid = cols[2].parse::<u32>().map_err(|e| e.to_string())?;
+            views.push(ServiceView {
                 name: cols[4].to_string(),
                 pane: cols[1].to_string(),
                 pid,

@@ -4,6 +4,13 @@ import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { loadConfiguration } from './varlock.js';
 
+export function readPrompt() {
+  if(process.env.PROMPT_FILE) return readFileSync(process.env.PROMPT_FILE,'utf8');
+  if(process.env.PROMPT) return process.env.PROMPT;
+  if(process.stdin.isTTY) throw Error('Supply PROMPT_FILE, prompt, or stdin');
+  return readFileSync(0,'utf8');
+}
+
 const provenanceKey='PHILBY_CONFIG_PROVENANCE';
 const currentFrame=process.env.PHILBY_FRAME;
 const currentFramesDir=currentFrame?process.env.PHILBY_FRAMES_DIR:undefined;
@@ -52,6 +59,7 @@ export function frameEnvironment(directory:string,id:string,framesRoot:string) {
   const frameInput={...invocationEnvironment};
   delete frameInput.DEFAULT_BROWSER;
   delete frameInput.CODE_TARGET;
+  delete frameInput.FRAME_TUI;
   const loaded=loadConfiguration([root,directory],frameInput);
   const localKeys=loaded.files.filter(file=>!instance.files.includes(file)).flatMap(file=>Object.keys(parseEnv(readFileSync(file,'utf8'))));
   const reserved=[...new Set(localKeys.filter(key=>key.startsWith('PHILBY_') || key==='PI_CODING_AGENT_DIR'))];
@@ -61,6 +69,7 @@ export function frameEnvironment(directory:string,id:string,framesRoot:string) {
   const values:NodeJS.ProcessEnv={...loaded.values,DEFAULT_BROWSER:browser,PHILBY_FRAME:id,PHILBY_FRAMES_DIR:framesRoot};
   delete values.id;
   const result=environment(values);
+  if(!localKeys.includes('FRAME_TUI')) delete result.FRAME_TUI;
   if(!localKeys.includes('PANES')) delete result.PANES;
   if(!localKeys.includes('CODE_TARGET') || !result.CODE_TARGET?.trim()) delete result.CODE_TARGET;
   delete result.id;

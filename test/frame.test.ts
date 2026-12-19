@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { spawn } from 'node:child_process';
+import childProcess, { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -378,6 +378,57 @@ function assertPromptOrder(system:string,...sections:string[]) {
   }
 }
 const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+test('bash returns Make output and the requested image in one tool result',async()=>{
+  const image='tmp/last light.PNG';
+  let next:TranscriptContext|undefined;
+  const f=fixture([
+    fauxAssistantMessage([fauxToolCall('bash',{command:'make --no-print-directory render',image,timeout:5})],{stopReason:'toolUse'}),
+    async context=>{next=context;return fauxAssistantMessage('reviewed');}
+  ]);
+  const p=await Frame.open('bash-image',f.models,model);
+  try {
+    const dir=paths(p.id).tools;
+    writeFileSync(join(dir,'pixel.png'),pixel,'base64');
+    writeFileSync(join(dir,'Makefile'),`render:\n\t@mkdir -p tmp\n\t@cp pixel.png "${image}"\n\t@echo rendered\n`);
+    await (await p.conversation.submit({type:'input',content:'render and review'},ctx)).wait(ctx);
+    assert.ok(next);
+    const results=next.messages.filter(m=>m.role==='toolResult');
+    assert.equal(results.length,1);
+    const [result]=results;
+    assert.equal(result.toolName,'bash');
+    assert.equal(result.isError,false);
+    assert.deepEqual(result.content,[{type:'text',text:'rendered\n'},{type:'image',data:pixel,mimeType:'image/png'}]);
+    assert.deepEqual(result.details,{path:fs.realpathSync(join(dir,image))});
+    const bash=(await p.conversation.agent(ctx)).tools.find(tool=>tool.name==='bash');
+    assert.ok(bash);
+    assert.partialDeepStrictEqual(bash.parameters,{properties:{image:{type:'string'}}});
+  }finally{await p.close();}
+});
+test('bash keeps command output without attaching images on command or image errors',async()=>{
+  const calls=[
+    {command:'echo stopped; exit 7',image:'old.png'},
+    {command:'echo missing',image:'missing.png'},
+    {command:'echo escaped',image:'link.png'},
+  ].map(args=>fauxToolCall('bash',args));
+  const f=fixture([fauxAssistantMessage(calls,{stopReason:'toolUse'}),fauxAssistantMessage('done')]);
+  const p=await Frame.open('bash-image-errors',f.models,model);
+  try {
+    const dir=paths(p.id).tools;
+    writeFileSync(join(dir,'old.png'),pixel,'base64');
+    writeFileSync(join(directory,'external.png'),pixel,'base64');
+    fs.symlinkSync(join(directory,'external.png'),join(dir,'link.png'));
+    await (await p.conversation.submit({type:'input',content:'render'},ctx)).wait(ctx);
+    const results=(await p.conversation.context(ctx)).messages.filter(m=>m.role==='toolResult');
+    assert.equal(results.length,calls.length);
+    for(const [i,pattern] of [/stopped.*code 7/s,/missing.*ENOENT/s,/escaped.*inside the frame/s].entries()) {
+      const result=results[i];
+      assert.ok(result.isError);
+      assert.equal(result.details,undefined);
+      assert.ok(result.content.every(item=>item.type==='text'));
+      assert.match(result.content.map(item=>item.text).join(''),pattern);
+    }
+  }finally{await p.close();}
+});
 test('show_image returns the image and canonical display path',async()=>{
   const path='pixel.PNG';
   const f=fixture([fauxAssistantMessage([fauxToolCall('show_image',{path})],{stopReason:'toolUse'}),fauxAssistantMessage('done')]);
@@ -392,6 +443,35 @@ test('show_image returns the image and canonical display path',async()=>{
     assert.deepEqual(result.details,{path:fs.realpathSync(file)});
     assert.deepEqual(result.content,[{type:'text',text:`Displayed ${path}`},{type:'image',data:pixel,mimeType:'image/png'}]);
   }finally{await p.close();}
+});
+test('show_image sends only the question and image to the selected vision model and returns text',async()=>{
+  const path='pixel.png', prompt='What colour?', target='vision/viewer';
+  const f=fixture([fauxAssistantMessage([fauxToolCall('show_image',{path,target,prompt})],{stopReason:'toolUse'}),fauxAssistantMessage('done')]);
+  const vision=fauxProvider({provider:'vision',models:[{id:'viewer',input:['text','image']}]});
+  let messages:TranscriptContext['messages']=[];
+  vision.setResponses([context=>{messages=context.messages;return fauxAssistantMessage('Red.');}]);
+  f.models.setProvider(vision.provider);
+  const p=await Frame.open('image-target',f.models,model);
+  try {
+    const file=join(paths(p.id).tools,path);
+    writeFileSync(file,pixel,'base64');
+    await (await p.conversation.submit({type:'input',content:'private context'},ctx)).wait(ctx);
+    const result=(await p.conversation.context(ctx)).messages.find(m=>m.role==='toolResult');
+    assert.ok(result && !result.isError);
+    assert.deepEqual(result.details,{path:fs.realpathSync(file)});
+    assert.deepEqual(result.content,[{type:'text',text:'Red.'}]);
+    assert.equal(messages.length,1);
+    assert.deepEqual(messages[0].content,[{type:'text',text:prompt},{type:'image',data:pixel,mimeType:'image/png'}]);
+    assert.deepEqual((await p.conversation.agent(ctx)).model,model);
+  }finally{await p.close();}
+});
+test('show_image rejects unavailable and text-only targets without sending images',async()=>{
+  const {describeImage}=await import('../src/frame.js');
+  const {models}=fixture();
+  const text=fauxProvider({provider:'text',models:[{id:'only',input:['text']}]});
+  models.setProvider(text.provider);
+  await assert.rejects(describeImage(models,directory,'pixel.png','unknown/model'),/Unknown image model/);
+  await assert.rejects(describeImage(models,directory,'pixel.png','text/only'),/does not accept images/);
 });
 test('show_image rejects escapes, unsupported extensions, directories and oversized files',async()=>{
   const outside=join(directory,'frames','outside.png');
@@ -413,6 +493,26 @@ test('show_image rejects escapes, unsupported extensions, directories and oversi
     assert.equal(results.length,invalid.length);
     for(const result of results) assert.ok(result.isError);
   }finally{await p.close();}
+});
+test('show_image reuses 256 images across redraws and evicts the oldest on overflow',async t=>{
+  const {kittyImage}=await import('../src/tui.js');
+  const dir=mkdtempSync(join(directory,'render-'));
+  const files=Array.from({length:257},(_,i)=>{
+    const file=join(dir,`${i}.png`);
+    writeFileSync(file,pixel,'base64');
+    return file;
+  });
+  let renders=0;
+  const exec=t.mock.method(childProcess,'execFileSync',(command:string)=>command==='kitty'?String(++renders):'1');
+  syncBuiltinESMExports();
+  try {
+    const render=(file:string)=>kittyImage(dir,file).render(80)[0];
+    for(let pass=0;pass<2;pass++) {
+      for(let i=0;i<256;i++) assert.equal(render(files[i]),String(i+1));
+    }
+    assert.equal(render(files[256]),'257');
+    assert.equal(render(files[0]),'258');
+  }finally{exec.mock.restore();syncBuiltinESMExports();}
 });
 test('show_image refreshes on resize or replacement and falls back for missing files, Kitty or tmux failures',async()=>{
   const {kittyImage}=await import('../src/tui.js');

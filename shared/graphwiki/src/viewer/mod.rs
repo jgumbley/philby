@@ -21,8 +21,21 @@ struct Location {
     anchor: (usize, usize),
 }
 
+fn start_location(graph: &Graph, page: Option<String>) -> Result<Location> {
+    if let Some(key) = &page {
+        if !graph.pages.contains_key(key) {
+            return Err(format!("Unknown preview page: {key}"));
+        }
+    }
+    Ok(Location {
+        page,
+        ..Location::default()
+    })
+}
+
 struct Viewer {
     graph: Graph,
+    preview: bool,
     editor: Option<FrameEditor>,
     location: Location,
     history: Vec<Location>,
@@ -33,11 +46,13 @@ struct Viewer {
 
 pub fn run(root: &Path) -> Result<()> {
     let graph = load(root)?;
+    let location = start_location(&graph, std::env::var("PHILBY_PREVIEW_PAGE").ok())?;
     let _terminal = screen::Terminal::open().map_err(|e| e.to_string())?;
     let mut viewer = Viewer {
         graph,
         editor: FrameEditor::from_env(),
-        location: Location::default(),
+        location,
+        preview: std::env::var("PHILBY_WIKI_PREVIEW").as_deref() == Ok("1"),
         history: Vec::new(),
         selected: None,
         view: screen::Viewport::default(),
@@ -59,11 +74,24 @@ fn outcome(result: Result<String>) -> String {
     }
 }
 
+fn unresolved(target: &str) -> String {
+    format!("⚠️ Unresolved link: {target}")
+}
+
 fn link_notice(target: &Target) -> String {
     match target {
         Target::Web(url) => format!("🌐 Ctrl+click to open source: {url}"),
-        Target::Missing(target) => format!("⚠️ Unresolved link: {target}"),
+        Target::Missing(target) => unresolved(target),
         _ => String::new(),
+    }
+}
+
+fn preview_reference(editor: &FrameEditor, target: &Target) -> Result<()> {
+    match target {
+        Target::Page(key) => editor.preview("page", key),
+        Target::Web(url) => editor.preview("web", url),
+        Target::Missing(name) => editor.preview("missing", name),
+        _ => unreachable!(),
     }
 }
 
@@ -82,6 +110,11 @@ fn next_input() -> std::io::Result<Option<Event>> {
     } else {
         Ok(None)
     }
+}
+
+fn quits(key: event::KeyEvent) -> bool {
+    key.code == KeyCode::Char('q')
+        || (key.code == KeyCode::Char('c') && key.modifiers == event::KeyModifiers::CONTROL)
 }
 
 fn handles(input: &Event) -> bool {
@@ -164,7 +197,7 @@ impl Viewer {
         match event {
             Event::Key(key) => {
                 self.key(key.code, document, root);
-                key.code != KeyCode::Char('q')
+                !quits(key)
             }
             Event::Mouse(mouse) => {
                 self.mouse(mouse, document);
@@ -189,7 +222,7 @@ impl Viewer {
             KeyCode::Tab | KeyCode::Down | KeyCode::Up => {
                 self.select_link(document, key == KeyCode::Up)
             }
-            KeyCode::Enter => self.activate(self.selected, document),
+            KeyCode::Enter => self.activate(self.selected, document, false),
             _ => self.scroll_key(key, document),
         }
     }
@@ -269,31 +302,69 @@ impl Viewer {
             document.anchor(self.view.offset.clamp(row.saturating_sub(last), row));
     }
 
-    fn action(&self, name: &str) -> Result<()> {
-        let page = self.current_page().ok_or("Open a page to run a target.")?;
-        self.editor
-            .as_ref()
-            .ok_or("Open the wiki in a Philby frame to run a target.")?
-            .action(page, name)
-    }
-
-    fn send_action(&self, name: &str) -> Result<String> {
+    fn action_context(&self) -> Result<(&Page, &FrameEditor)> {
         let page = self.current_page().ok_or("Open a page to run a target.")?;
         let editor = self
             .editor
             .as_ref()
             .ok_or("Open the wiki in a Philby frame to run a target.")?;
-        editor.send_action(page, name)?;
-        Ok(format!("📡 Sent {name} to frame"))
+        Ok((page, editor))
     }
 
-    fn activate(&mut self, link: Option<usize>, document: &Document) {
-        if let Some(target) = link.and_then(|i| document.links.get(i)) {
-            self.follow(target);
+    fn action(&self, name: &str) -> Result<()> {
+        let (page, editor) = self.action_context()?;
+        if self.preview {
+            return editor.preview_action(page, name);
+        }
+        editor.action(page, name)
+    }
+
+    fn send_action(&self, name: &str) -> Result<String> {
+        let (page, editor) = self.action_context()?;
+        editor.send_action(page, name)?;
+        let status = format!("📡 Sent {name} to frame");
+        if self.preview {
+            editor.preview("frame", &status)?;
+        }
+        Ok(status)
+    }
+
+    fn activate(&mut self, link: Option<usize>, document: &Document, mouse: bool) {
+        let Some(target) = link.and_then(|i| document.links.get(i)) else {
+            return;
+        };
+        let preview = self.preview && mouse;
+        if let Target::Asset(path) = target {
+            self.message = self.asset_message(path, preview);
+        } else {
+            self.follow(target, preview);
         }
     }
 
-    fn follow(&mut self, target: &Target) {
+    fn asset_message(&self, path: &str, preview: bool) -> String {
+        match &self.editor {
+            Some(editor) => editor.open_asset(path, preview).map_or_else(
+                || unresolved(path),
+                |result| result.err().unwrap_or_default(),
+            ),
+            None if preview => "Preview requires a Philby frame".into(),
+            None => unresolved(path),
+        }
+    }
+
+    fn preview_link(&self, target: &Target) -> Result<String> {
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or("Preview requires a Philby frame")?;
+        preview_reference(editor, target).map(|()| String::new())
+    }
+
+    fn follow(&mut self, target: &Target, preview: bool) {
+        if preview && !matches!(target, Target::Make(_) | Target::Frame(_)) {
+            self.message = outcome(self.preview_link(target));
+            return;
+        }
         if let Target::Page(key) = target {
             return self.navigate(Location {
                 page: Some(key.clone()),
@@ -336,6 +407,7 @@ impl Viewer {
         self.activate(
             screen::clicked(document, self.view.offset, column, mouse.row),
             document,
+            true,
         );
     }
 
@@ -364,9 +436,20 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_c_and_q_quit_but_plain_c_does_not() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+
+        let c = KeyCode::Char('c');
+        assert!(super::quits(KeyEvent::new(c, KeyModifiers::CONTROL)));
+        assert!(super::quits(KeyCode::Char('q').into()));
+        assert!(!super::quits(c.into()));
+    }
+
+    #[test]
     fn arrows_cycle_links_and_w_returns_to_the_wiki_list() {
         let mut viewer = Viewer {
             graph: Graph::default(),
+            preview: false,
             editor: None,
             location: Location::default(),
             history: Vec::new(),
@@ -404,6 +487,7 @@ mod tests {
     fn unchanged_refresh_preserves_selection_and_changed_journal_updates_in_place() {
         let mut viewer = Viewer {
             graph: graph("Original evidence"),
+            preview: false,
             editor: None,
             location: Location {
                 page: Some("journals/2026-11-27".into()),
