@@ -13,6 +13,8 @@ continuity between them.
 The `SCOPE.md` describes the purpose of this frame. Use it to understand
 the wider context of what the operator is asking you to do.
 
+A frame is an activity workspace, not a codebase: it holds procedural (`Makefile`), declarative (wiki/`SCOPE.md`) and historical knowledge for that focus, and may act on zero, one (`CODE_TARGET`) or many external repositories.
+
 ## Working environment
 
 - Keep task work in the owning frame. Prefer `./tmp/` to global `/tmp`.

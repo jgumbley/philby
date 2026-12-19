@@ -4,7 +4,7 @@
 
 - YAGNI — Build only what is needed. Do not build things just in case.
 - DRY — Search for existing implementations, architectural conventions, interfaces and patterns. Reuse or extend what exists.
-- KISS — Choose the simplest solution that meets the requirements. It can be complex to determine what is simple. Avoid unnecessary abstractions, branches and toggles.
+- KISS — Minimize accidental complexity so invariants stay enforceable and change stays cheap. Avoid unnecessary abstractions, branches, toggles and token-heavy retries.
 - No fallbacks — Let failures surface immediately. Fix their cause.
 - Ask the operator — It's better to check with the operator than to introduce the wrong direction in code.
 
@@ -30,8 +30,9 @@
 ## Secrets and privacy
 
 Keep credentials, `.env`, SQLite state and conversation logs private and out of Git index
-All commits to git are made by the operator, your role is preparing diffs 
+Only the operator advances Git refs: a commit seals an authorized, recoverable baseline of verified state. Your role is producing a verified candidate state, not committing it.
 
 ## Verification
 
 - Include tool tests in each Makefile's `test` target. Verify every change by running that target in the appropriately scoped Makefile.
+- Prefer deterministic architectural invariants and non-vacuous checks (verified to fail when violated) over broad, low-signal test volume.

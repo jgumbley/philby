@@ -2,7 +2,7 @@
 
 Philby is an environment for getting work done with LLMs. You describe what you want in plain language. If philby can't complete the work you can build a new tool so the capabilities compound.
 
-Philby organises work into **frames**. A frame is a customizable workspace that develops around a particular activity. As you work, the frame accumulates three kinds of knowledge.
+Philby organises work into **frames**. A frame is a customizable workspace that develops around a particular activity. Frames are distinct from codebases: code and Makefiles are deterministic machinery built to enforce invariants and accomplish the activity, while Git commits remain operator-authorized baselines. As you work, the frame accumulates three kinds of knowledge.
 
 - **Procedural** — how to do things, stored in Makefiles and scripts.
 - **Declarative** — what is known, stored the frame's wiki and for supporting context files.
