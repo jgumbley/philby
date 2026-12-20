@@ -86,4 +86,7 @@ if __name__ == '__main__':
             view(*sys.argv[1:])
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(error, file=sys.stderr)
-        input('Enter to close preview ')
+            input('Enter to close preview ')
+        else:
+            if sys.argv[1] != 'action':
+                input('Enter to close preview ')

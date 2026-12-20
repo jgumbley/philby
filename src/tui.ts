@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { paths } from './store.js';
-import type { AssistantMessage } from '@earendil-works/pi-ai';
+import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai';
 import { TuiMainScreen, ProcessTerminal, Editor, Markdown, Text, Container, Loader, matchesKey, type Component, type MarkdownTheme } from '@earendil-works/pi-tui';
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
 import { ModelRuntime, ModelSelectorComponent, initTheme } from '@earendil-works/pi-coding-agent';
@@ -11,7 +13,8 @@ import { confirm } from '../tmux/confirm-close.js';
 const plain=(s:string)=>s;
 const dim=(s:string)=>`\x1b[90m${s}\x1b[39m`;
 const toolIcons:Record<string,string>={bash:'⚡',read:'📖',write:'✍️',edit:'✏️',show_image:'🖼️'};
-const imageCache=new Map<string,{key:string;lines:string[]}>();
+type RenderedImage={key:string;lines:string[]};
+const fileImages=new Map<string,RenderedImage>();
 const panesBin=fileURLToPath(new URL('../../target/release/panes',import.meta.url));
 function setTmuxWorking(working:boolean) {
   if(!process.env.TMUX || !process.env.TMUX_PANE) return;
@@ -35,26 +38,36 @@ function wrapTmux(seq:string,layers:number):string {
   for(let i=0;i<layers;i++) out=`\x1bPtmux;${out.replaceAll('\x1b','\x1b\x1b')}\x1b\\`;
   return out;
 }
-function imageLines(path:string) {
+function imageRoute() {
   const layers=tmuxDepth();
   if(layers>0) execFileSync('tmux',['set','-p','allow-passthrough','on'],{stdio:'ignore'});
-  const raw=execFileSync('kitty',['+icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream',path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:50*1024*1024});
+  return layers;
+}
+function imageLines(input:Buffer,layers:number) {
+  const raw=execFileSync('kitten',['icat','--passthrough=none','--unicode-placeholder','--transfer-mode=stream','--stdin=yes'],{encoding:'utf8',input,maxBuffer:50*1024*1024});
   const rendered=layers>0 ? raw.replace(/\x1b_G[\s\S]*?\x1b\\/g,seq=>wrapTmux(seq,layers)) : raw;
   const lines=rendered.split('\n');
   const fg=lines[0]?.match(/\x1b\[38[:;][0-9:;]+m/)?.[0];
   return fg ? lines.map((line,i)=>i>0 && line ? fg+line : line) : lines;
 }
-export function kittyImage(directory:string,path:string):Component {
+type ImageSource={id:string;version?:number[];cache:Map<string,RenderedImage>;load:()=>string[]};
+function fileImage(directory:string,path:string):ImageSource {
+  const {filePath,mtimeMs,size}=frameImage(directory,path);
+  return {id:filePath,version:[mtimeMs,size],cache:fileImages,load:()=>imageLines(readFileSync(filePath),imageRoute())};
+}
+export function kittyImage(directory:string,path:string,snapshot?:ImageSource):Component {
   return {invalidate:()=>{},render(width){
     try {
-      const {filePath,mtimeMs,size}=frameImage(directory,path);
-      const key=JSON.stringify([mtimeMs,size,width,process.env.TMUX]);
-      const cached=imageCache.get(filePath);
+      const {id,version,cache,load}=snapshot ?? fileImage(directory,path);
+      const key=JSON.stringify([width,process.env.TMUX,version]);
+      const cached=cache.get(id);
       if(cached?.key===key) return cached.lines;
-      const lines=imageLines(filePath);
-      imageCache.delete(filePath);
-      if(imageCache.size>=256) imageCache.delete(imageCache.keys().next().value!);
-      imageCache.set(filePath,{key,lines});
+      const lines=load();
+      if(!snapshot) {
+        cache.delete(id);
+        if(cache.size>=256) cache.delete(cache.keys().next().value!);
+      }
+      cache.set(id,{key,lines});
       return lines;
     } catch {
       return new Text(dim(`Image unavailable: ${path}`),0,0).render(width);
@@ -78,6 +91,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   initTheme();
   const tui=new TuiMainScreen(new ProcessTerminal());
   const history=new Container();
+  const images=new Map<string,RenderedImage>();
   const activity=new Container();
   const status=new Text('',0,0);
   const info=new Text('',0,0);
@@ -91,6 +105,28 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   let tail=state.value.entries.at(-1)?.id;
   let transcript=await frame.conversation.context(ctx);
   const currentModel=()=>(state.value.docs[AgentDoc.definition.kind] as AgentState | undefined)?.model;
+  const transcriptImages=()=>{
+    const components=new Map<ToolResultMessage,Component>();
+    let layers:number|undefined;
+    for(const entry of transcript.entries) for(const message of entry.model || []) {
+      if(message.role!=='toolResult' || message.isError || (message.toolName!=='show_image' && message.toolName!=='bash')) continue;
+      const path=(message.details as {path?:string} | undefined)?.path;
+      if(!path) continue;
+      const image=message.content.find(part=>part.type==='image');
+      const snapshot=image && {
+        id:`${entry.id}:${message.toolCallId}`,cache:images,
+        load:()=>imageLines(Buffer.from(image.data,'base64'),layers??=imageRoute())
+      };
+      components.set(message,kittyImage(paths(frame.id).tools,path,snapshot));
+    }
+    return components;
+  };
+  let pictures=transcriptImages();
+  for(const picture of pictures.values()) {
+    await setImmediate();
+    if(frame.closing) return;
+    picture.render(tui.terminal.columns);
+  }
   const render=()=>{
     if(confirming) return;
     history.clear();
@@ -98,10 +134,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
       for(const m of e.model || []) {
       if(m.role==='system') continue;
       if(m.role==='toolResult') {
-        if(!m.isError && (m.toolName==='show_image' || m.toolName==='bash')) {
-          const path=(m.details as {path?:string} | undefined)?.path;
-          if(path) history.addChild(kittyImage(paths(frame.id).tools,path));
-        }
+        const picture=pictures.get(m);
+        if(picture) history.addChild(picture);
         if(!expanded && !m.isError) continue;
         const output=textContent(m.content);
         history.addChild(new Text(dim(`${m.isError?'⚠️':toolIcon(m.toolName)} ${expanded ? output : output.split('\n').slice(0,2).join('\n').slice(0,220)}`),0,0));
@@ -137,7 +171,12 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
   state.start(async call=>{
     if(call.kind!=='value' || frame.closing)return;
     const next=call.value.entries.at(-1)?.id;
-    if(next!==tail) {transcript=await frame.conversation.context(ctx);tail=next;}
+    if(next!==tail) {
+      const updated=await frame.conversation.context(ctx);
+      if(updated.head?.id!==transcript.head?.id) images.clear();
+      transcript=updated;tail=next;
+      pictures=transcriptImages();
+    }
     if(!frame.closing)render();
   });
   void state.closed.then(end=>{if(end.kind==='failed' || end.kind==='listener_error')frame.onError(end.error);});

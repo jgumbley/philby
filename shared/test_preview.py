@@ -50,9 +50,19 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual(self.launch('missing', literal)['pane'], pane)
         self.expect(pane, literal)
         self.assertFalse((self.frame / 'injected').exists())
-        (self.frame / 'Makefile').write_text('show:\n\t@echo target-page=$(PAGE)\n')
+        (self.frame / 'Makefile').write_text(
+            'show:\n\t@echo target-page=$(PAGE) > ran\n'
+            'fail:\n\t@echo boom >&2; exit 1\n'
+        )
         self.assertEqual(self.launch('action', 'wiki-action-moment..show', pane)['pane'], pane)
-        self.expect(pane, 'target-page=moment')
+        for _ in range(100):
+            if len(self.tmux('list-panes').splitlines()) == 1:
+                break
+            time.sleep(0.03)
+        self.assertEqual(len(self.tmux('list-panes').splitlines()), 1)
+        self.assertEqual((self.frame / 'ran').read_text().strip(), 'target-page=moment')
+        failed = self.launch('action', 'wiki-action-moment..fail')['pane']
+        self.expect(failed, 'Enter to close preview')
         self.assertEqual(len(self.tmux('list-panes').splitlines()), 2)
 
     @patch('preview.tmux')

@@ -81,7 +81,7 @@ preview:
 preview-test:
 	@python3 -B "$(ROOT)/shared/test_preview.py"
 
-test: preview-test openmw-test
+test: preview-test
 
 .PHONY: git btop keys wiki-pane wiki-publish
 git btop keys:
@@ -97,21 +97,6 @@ wiki-publish:
 .PHONY: browser-connect browser-disconnect browser-status browser-tabs browser-run
 browser-connect browser-disconnect browser-status browser-tabs browser-run:
 	@$(MAKE) --no-print-directory -f "$(ROOT)/shared/browser/Makefile" $(@:browser-%=%)
-
-OPENMW_TARGETS := openmw-connect openmw-play openmw-status openmw-run openmw-capture openmw-disconnect openmw-close
-.PHONY: $(OPENMW_TARGETS) openmw-test
-openmw-connect openmw-play: override export OPENMW_TOOLKIT := $(value STORYBOARD_TOOLKIT)
-$(OPENMW_TARGETS): override export WORLD := $(value WORLD)
-$(OPENMW_TARGETS): override export SCENE := $(value SCENE)
-openmw-run: override export CONTEXT := $(value CONTEXT)
-$(OPENMW_TARGETS): override MAKEOVERRIDES :=
-$(OPENMW_TARGETS):
-	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build >&2
-	@node --disable-warning=ExperimentalWarning "$(ROOT)/dist/src/openmw.js" $(@:openmw-%=%)
-
-openmw-test:
-	@$(MAKE) --no-print-directory -s -C "$(ROOT)" build
-	@node --test "$(ROOT)/dist/test/openmw.test.js"
 
 .PHONY: ocr slides-generate
 ocr slides-generate: override MAKEOVERRIDES :=

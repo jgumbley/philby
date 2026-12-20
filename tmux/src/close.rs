@@ -92,7 +92,7 @@ impl CloseCtx {
 pub fn close_view(pane: &str) -> Result<(), String> {
     let ctx = CloseCtx::from_env()?;
 
-    let format = "#{session_name}\t#{pane_id}\t#{@philby_browser}#{@philby_openmw}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}";
+    let format = "#{session_name}\t#{pane_id}\t#{@philby_browser}\t#{pane_pid}\t#{@philby_frame}\t#{@philby_agent}\t#{@philby_view}\t#{pane_dead}";
     let stdout = tmux::pane_list(&ctx.server, &ctx.root, format)?;
     let Some(row) = stdout.lines().find_map(|line| {
         let cols: Vec<&str> = line.split('\t').collect();

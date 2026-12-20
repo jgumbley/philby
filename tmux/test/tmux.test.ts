@@ -543,9 +543,6 @@ test('native Ctrl-C confirms the selected pane or frame, including retained fail
     await prompt(chrome,'Kill pane chrome?');
     terminal.stdin!.write('\x03');
     await until(async()=>!(await viewIds()).includes(chrome));
-    const game=await service('openmw',['sleep','120']);
-    await confirm(game,'Kill pane openmw?');
-    await until(async()=>!(await viewIds()).includes(game));
     const orphan=await start('neighbor','orphan');
     const shell=(await tmux('new-window','-dP','-F','#{pane_id}','-t','philby:','-n','shell','sleep','120')).trim();
     const status=await request('neighbor',{op:'status'});

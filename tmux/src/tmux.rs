@@ -142,13 +142,12 @@ pub fn service_window(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "chrome" => Some(("@browser-chrome", "@philby_browser")),
         "firefox" => Some(("@browser-firefox", "@philby_browser")),
-        "openmw" => Some(("@openmw", "@philby_openmw")),
         _ => None,
     }
 }
 
 pub fn service_views(server: &str, root: &Path) -> Result<Vec<ServiceView>, String> {
-    let format = "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}#{@philby_openmw}";
+    let format = "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@philby_browser}";
     let stdout = pane_list(server, root, format)?;
     let mut views = Vec::new();
     for line in stdout.lines() {

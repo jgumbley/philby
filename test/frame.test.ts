@@ -494,6 +494,50 @@ test('show_image rejects escapes, unsupported extensions, directories and oversi
     for(const result of results) assert.ok(result.isError);
   }finally{await p.close();}
 });
+test('opening yields between images and a new image at the same path leaves earlier turns in scrollback',async t=>{
+  const {startTui}=await import('../src/tui.js');
+  const {ProcessTerminal}=await import('@earendil-works/pi-tui');
+  const path='preview.png';
+  const f=fixture([
+    fauxAssistantMessage([fauxToolCall('show_image',{path}),fauxToolCall('show_image',{path})],{stopReason:'toolUse'}),
+    fauxAssistantMessage('line\n\n'.repeat(20)+'first done'),
+    fauxAssistantMessage([fauxToolCall('bash',{command:'make preview',image:path})],{stopReason:'toolUse'}),
+    fauxAssistantMessage('second done')
+  ]);
+  const frame=await Frame.open('image-scrollback',f.models,model);
+  const {tools}=paths(frame.id);
+  const turn=async(content:string)=>(await frame.conversation.submit({type:'input',content},ctx)).wait(ctx);
+  let output='';
+  const starts:number[]=[];
+  let tick=0;
+  const terminal=ProcessTerminal.prototype;
+  for(const name of ['start','stop','hideCursor','showCursor'] as const) t.mock.method(terminal,name,()=>{});
+  t.mock.getter(terminal,'rows',()=>12);
+  t.mock.method(terminal,'write',(text:string)=>{output+=text;});
+  const exec=t.mock.method(childProcess,'execFileSync',(command:string,args:string[],options:{input?:Buffer})=>{
+    if(command!=='kitten') return '1';
+    starts.push(tick);
+    setImmediate(()=>tick++);
+    const bytes=options.input ?? readFileSync(args.at(-1)!);
+    return bytes.equals(Buffer.from(pixel,'base64'))?'original image':'second image';
+  });
+  syncBuiltinESMExports();
+  t.after(()=>{exec.mock.restore();syncBuiltinESMExports();});
+  try {
+    writeFileSync(join(tools,path),pixel,'base64');
+    writeFileSync(join(tools,'Makefile'),`preview:\n\t@printf replacement > ${path}\n`);
+    await turn('display first');
+    await startTui(frame,async()=>{});
+    await until(()=>output.includes('first done'));
+    assert.deepEqual(starts,[0,1]);
+    assert.match(output,/original image/);
+    output='';
+    await turn('display next');
+    await until(()=>output.includes('second done'));
+    assert.ok(!output.includes('\x1b[3J'),'tmux scrollback was cleared');
+    assert.deepEqual(output.match(/(?:original|second) image/g),['second image']);
+  }finally{await frame.close();}
+});
 test('show_image reuses 256 images across redraws and evicts the oldest on overflow',async t=>{
   const {kittyImage}=await import('../src/tui.js');
   const dir=mkdtempSync(join(directory,'render-'));
@@ -503,7 +547,7 @@ test('show_image reuses 256 images across redraws and evicts the oldest on overf
     return file;
   });
   let renders=0;
-  const exec=t.mock.method(childProcess,'execFileSync',(command:string)=>command==='kitty'?String(++renders):'1');
+  const exec=t.mock.method(childProcess,'execFileSync',(command:string)=>command==='kitten'?String(++renders):'1');
   syncBuiltinESMExports();
   try {
     const render=(file:string)=>kittyImage(dir,file).render(80)[0];
@@ -525,7 +569,7 @@ test('show_image refreshes on resize or replacement and falls back for missing f
     delete process.env.TMUX;
     writeFileSync(file,pixel,'base64');
     assert.match(image.render(80).join(''),/Image unavailable/);
-    const kitty=join(dir,'kitty');
+    const kitty=join(dir,'kitten');
     writeFileSync(kitty,'#!/bin/sh\necho first',{mode:0o755});
     assert.equal(image.render(80)[0],'first');
     writeFileSync(kitty,'#!/bin/sh\necho resized');

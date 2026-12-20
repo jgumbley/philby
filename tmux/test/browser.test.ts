@@ -88,24 +88,6 @@ test('browser windows share one raw process, retain failures and disconnect duri
   } finally {w.dispose();}
 });
 
-test('OpenMW is shared across callers, separate from the browser and disconnected on shutdown',async()=>{
-  const w=workspace();
-  try {
-    const gameFile=join(w.directory,'openmw');
-    const browserFile=join(w.directory,'firefox');
-    const game=await w.start('openmw',gameFile,'ok');
-    const browser=await w.start('firefox',browserFile,'ok');
-    assert.notEqual(game.pane,browser.pane);
-    await w.adapter("await m.closeFramePanes('storyboard')");
-    assert.deepEqual(await w.start('openmw',gameFile,'ok'),{pane:game.pane,started:false});
-    const title=await w.tmux('display-message','-p','-t',game.pane,'#{window_name} #{@philby_openmw} #{@philby_frame}');
-    assert.equal(title.trim(),'@openmw openmw');
-    await until(async()=>existsSync(gameFile) && existsSync(browserFile));
-    await w.cleanup();
-    for(const file of [gameFile,browserFile]) assert.equal(JSON.parse(readFileSync(file,'utf8')).disconnected,true);
-  } finally {w.dispose();}
-});
-
 test('workspace cleanup stops both browsers when the first disconnect fails and retains its failure window',async()=>{
   const w=workspace();
   try {

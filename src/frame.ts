@@ -261,7 +261,10 @@ export class Frame {
         const spec=paneCommands[c.op];
         if('build' in spec) await spec.build();
         if(this.closing) throw Error('Frame is closing');
-        const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging,this.configuration.shellEnv);
+        const shellEnv=c.op==='git'
+          ? frameEnvironment(paths(this.id).tools,this.id,framesRoot)
+          : this.configuration.shellEnv;
+        const receipt=startPane(this.id,spec.name,spec.target,'shared',spec.logging,shellEnv);
         this.hasLaunchedPanes=true;
         if(c.op==='git' || c.op==='keys') {
           focusPane(receipt.pane);

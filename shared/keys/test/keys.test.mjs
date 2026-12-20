@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui';
-import { PALETTE, createKeysApp } from '../keys.mjs';
+import { PALETTE, STEPS, createKeysApp } from '../keys.mjs';
 
 function fakeTerminal(columns = 88, rows = 36) {
   let onInput;
@@ -43,11 +43,12 @@ function plainScreen(app) {
   return app.tui.getScreenLines().map(line => stripTerminalSequences(line)).join('\n');
 }
 
-test('renders minimalist Nintendo-coloured Philby keys reference by default', () => {
+test('starts with Alt+End navigation prompt without a top nav bar or window terminology', () => {
   const term = fakeTerminal(90, 42);
   let exited = false;
   const app = createKeysApp(term, { colorMode: 'truecolor', onExit: () => { exited = true; } });
   app.start();
+  app.tui.renderNow();
 
   const raw = app.tui.getScreenLines().join('\n');
   for (const key of ['red', 'yellow', 'green', 'blue']) {
@@ -57,58 +58,64 @@ test('renders minimalist Nintendo-coloured Philby keys reference by default', ()
 
   const text = plainScreen(app);
   assert.match(text, /PHILBY/);
-  assert.match(text, /1 · Keys/);
-  assert.match(text, /2 · Getting Started/);
-  for (const heading of ['WORKSPACE', 'PROMPT', 'COMMANDS', 'PANES']) {
-    assert.ok(text.includes(heading), `missing section ${heading}`);
-  }
-  for (const item of ['Ctrl+Home', 'Ctrl+End', 'Shift+Enter', 'Ctrl+O', '/keys', '/git', '/wiki', '/listen', '/model', '/new', '/stop', '/close', '/quit']) {
-    assert.ok(text.includes(item), `missing key or command ${item}`);
-  }
+  assert.match(text, /Press Alt\+End/);
+  assert.match(text, /frames/);
+  assert.match(text, /panes/);
+  assert.doesNotMatch(text, /1 · Keys/);
+  assert.doesNotMatch(text, /2 · Getting Started/);
+  assert.doesNotMatch(text, /\bwindows\b/i);
 
   assert.equal(exited, false);
   term.send('q');
   assert.equal(exited, true);
 });
 
-test('switches between Keys and Getting Started tutorial via keys and mouse', () => {
+test('steps through tutorial with Alt+End, Alt+Home, arrows, and interactive Ctrl+O', () => {
   const term = fakeTerminal(88, 38);
   let exits = 0;
   const app = createKeysApp(term, { colorMode: 'truecolor', onExit: () => { exits += 1; } });
   app.start();
 
-  assert.equal(app.activeTab, 'keys');
-  term.send('\t');
+  assert.equal(app.stepIndex, 0);
+  term.send('\x1b[1;3F');
   app.tui.renderNow();
-  assert.equal(app.activeTab, 'start');
+  assert.equal(app.stepIndex, 1);
+  assert.ok(app.completed.has('navigate'));
 
-  const tutorial = plainScreen(app);
-  for (const step of ['Frame Your Focus', 'Talk & Steer Live', 'Move Across Windows', 'Compound Capabilities', 'Reset Context, Keep Progress']) {
-    assert.ok(tutorial.includes(step), `missing tutorial step ${step}`);
-  }
-  assert.match(tutorial, /SCOPE\.md/);
-  assert.match(tutorial, /Makefile/);
-
-  term.send('1');
+  term.send('\x1b[1;3H');
   app.tui.renderNow();
-  assert.equal(app.activeTab, 'keys');
+  assert.equal(app.stepIndex, 0);
+  assert.ok(app.completed.has('back-and-forth'));
 
-  const tabRowIndex = app.tui.getScreenLines().findIndex(line => stripTerminalSequences(line).includes('2 · Getting Started'));
-  const plainRow = stripTerminalSequences(app.tui.getScreenLines()[tabRowIndex]);
-  const clickX = plainRow.indexOf('2 · Getting Started') + 2;
-  term.send(`\x1b[<0;${clickX + 1};${tabRowIndex + 1}M`);
-  term.send(`\x1b[<0;${clickX + 1};${tabRowIndex + 1}m`);
+  term.send('\x1b[C');
+  term.send('\x1b[C');
+  term.send('\x1b[C');
   app.tui.renderNow();
-  assert.equal(app.activeTab, 'start');
+  assert.equal(app.stepId, 'prompt-live');
+  assert.equal(app.toolExpanded, false);
+
+  term.send('\x0f');
+  app.tui.renderNow();
+  assert.equal(app.toolExpanded, true);
+  assert.ok(app.completed.has('prompt-live'));
+  assert.match(plainScreen(app), /Ran 3 tests/);
+
+  term.send('\x1b[1;3F');
+  term.send('\x1b[1;3F');
+  app.tui.renderNow();
+  assert.equal(app.stepIndex, STEPS.length - 1);
+  assert.match(plainScreen(app), /\/new/);
+  assert.match(plainScreen(app), /\/close/);
 
   term.send('\x1b');
   assert.equal(exits, 1);
 });
 
 test('scrolls on compact viewports and wraps cleanly on narrow widths', () => {
-  const term = fakeTerminal(44, 16);
+  const term = fakeTerminal(44, 12);
   const app = createKeysApp(term, { colorMode: 'truecolor' });
   app.start();
+  app.tui.renderNow();
 
   for (const line of app.tui.getScreenLines()) {
     assert.ok(visibleWidth(line) <= 44, `line exceeded viewport width: ${visibleWidth(line)}`);
@@ -124,11 +131,7 @@ test('scrolls on compact viewports and wraps cleanly on narrow widths', () => {
   app.tui.renderNow();
   assert.equal(app.scrollView.scrollTop, 1);
 
-  term.send('G');
-  app.tui.renderNow();
-  assert.ok(app.scrollView.scrollTop > 1);
-
-  term.send('2');
+  term.send('\x1b[1;3F');
   app.tui.renderNow();
   assert.equal(app.scrollView.scrollTop, 0);
   for (const line of app.tui.getScreenLines()) {

@@ -109,8 +109,43 @@ pub fn verify_git_repo(dir: &Path) -> Result<(), String> {
     }
 }
 
+fn configured_code_target(ctx: &FrameCtx) -> Option<String> {
+    if let Some(raw) = non_empty_env("CODE_TARGET").filter(|v| !v.trim().is_empty()) {
+        return Some(raw);
+    }
+    let varlock = ctx.root.join("node_modules/.bin/varlock");
+    if !varlock.is_file() {
+        return None;
+    }
+    let has_local_key = [".env", ".env.schema"].iter().any(|name| {
+        fs::read_to_string(ctx.dir.join(name))
+            .ok()
+            .is_some_and(|text| {
+                text.lines().any(|line| {
+                    let trimmed = line.trim();
+                    !trimmed.starts_with('#')
+                        && trimmed
+                            .split_once('=')
+                            .is_some_and(|(k, _)| k.trim() == "CODE_TARGET")
+                })
+            })
+    });
+    if !has_local_key {
+        return None;
+    }
+    Command::new(varlock)
+        .args(["run", "--", "printenv", "CODE_TARGET"])
+        .current_dir(&ctx.dir)
+        .env_remove("CODE_TARGET")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 fn select_repo(ctx: &FrameCtx) -> Result<Option<SelectedRepo>, String> {
-    let Some(raw) = non_empty_env("CODE_TARGET").filter(|v| !v.trim().is_empty()) else {
+    let Some(raw) = configured_code_target(ctx) else {
         ensure_repo(&ctx.dir)?;
         return Ok(Some(SelectedRepo {
             dir: ctx.dir.clone(),

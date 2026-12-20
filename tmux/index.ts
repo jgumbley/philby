@@ -8,7 +8,7 @@ import { root, framesRoot, runtimeDir, runtimeSocket, shortHash, paths, validate
 import { frameEnvironment, invocationEnvironment, piAgentDir } from '../src/config.js';
 
 export { root, framesRoot, runtimeDir };
-type ServiceName = 'chrome' | 'firefox' | 'openmw';
+type ServiceName = 'chrome' | 'firefox';
 type ServiceView = {name:ServiceName;pane:string;pid:number;dead:boolean};
 type PaneSource = 'frame' | 'shared';
 

@@ -29,86 +29,108 @@ export const PALETTE = {
 
 const MAX_COLUMN = 74;
 
-const KEY_SECTIONS = [
+export const STEPS = [
   {
-    title: 'WORKSPACE',
+    id: 'navigate',
     color: 'blue',
-    rows: [
-      { keys: ['Ctrl+Home', 'Ctrl+End'], text: 'Switch windows (+ chooser past the last window)' },
-      { keys: ['⌘⌥←', '⌘⌥→'], text: 'Switch windows in Kitty on macOS' },
-      { keys: ['Ctrl+B', '| / - / ^T'], text: 'Open a shell window in the current path' },
-      { keys: ['Ctrl+C'], text: 'Confirm closing the active frame or pane' },
-      { keys: ['Ctrl+Del'], text: 'Close the active window (listen confirms first)' },
-      { keys: ['Mouse'], text: 'Click status bar tabs to switch · wheel to scroll' },
+    title: 'Move Across Frames & Panes',
+    body: [
+      'Philby organises work into durable frames — persistent workspaces around a shared focus — and panes, which are auxiliary tools attached to a frame.',
+      'Look at the bottom bar: cyan tabs are frames (🕵️ working · 📡 idle) and purple tabs are panes (🌿 git · 🤖 subagent · 🖥️ tools).',
+      'In Philby, Ctrl+Home and Ctrl+End step left and right across your frames and panes (⌘⌥← / ⌘⌥→ in Kitty). Pressing Ctrl+End past the last tab opens the + frame chooser.',
     ],
+    practice: {
+      prompt: 'Press Alt+End (or →) to step forward',
+      done: 'Got it — Alt+End steps forward here, just like Ctrl+End across frames.',
+    },
   },
   {
-    title: 'PROMPT',
-    color: 'red',
-    rows: [
-      { keys: ['Enter'], text: 'Send prompt or run a /command' },
-      { keys: ['Shift+Enter', 'Ctrl+J'], text: 'Insert a newline in the prompt' },
-      { keys: ['Esc'], text: 'Stop the active run or close an open picker' },
-      { keys: ['Ctrl+O'], text: 'Toggle full tool calls and command output' },
-      { keys: ['Ctrl+U / K / W'], text: 'Clear line start, line end, or previous word' },
-    ],
-  },
-  {
-    title: 'COMMANDS',
-    color: 'yellow',
-    rows: [
-      { keys: ['/keys'], text: 'Open this keys & getting started guide' },
-      { keys: ['/git'], text: 'Inspect diffs & commit changes in Lazygit' },
-      { keys: ['/wiki'], text: 'Browse & edit the frame’s GraphWiki' },
-      { keys: ['/listen'], text: 'Transcribe speech into the frame' },
-      { keys: ['/model'], text: 'Search & switch the frame’s language model' },
-      { keys: ['/new'], text: 'Start a fresh session (keeps files, tools & wiki)' },
-      { keys: ['/stop'], text: 'Abort the current model run' },
-      { keys: ['/close', '/quit'], text: 'Close this frame · quit all Philby frames' },
-    ],
-  },
-  {
-    title: 'PANES',
+    id: 'back-and-forth',
     color: 'green',
-    rows: [
-      { keys: ['+ Chooser'], text: '↑/↓ select · Tab sort · Enter open · Esc cancel' },
-      { keys: ['/wiki'], text: '↑/↓/Tab links · Enter open · w j b · e edit · q' },
-      { keys: ['/listen'], text: 'Speak to record · Enter finalizes transcript' },
-      { keys: ['Confirm'], text: '←/→ or y/n choose · Enter confirm · Esc cancel' },
+    title: 'Step Back & Forth',
+    body: [
+      'Moving between a frame and its panes is reversible: you never lose your place in a frame when you hop over to /wiki, /git, or /listen.',
+      'Use Alt+Home (or ←) here to step back a card, and Alt+End (or →) to move forward.',
     ],
-  },
-];
-
-const TUTORIAL_STEPS = [
-  {
-    badge: '1',
-    color: 'red',
-    title: 'Frame Your Focus',
-    body: 'Open or create a frame from + (run make in the checkout, or press Ctrl+End past the last window). Describe your goal in plain language or refine SCOPE.md so every session begins with sharp context.',
+    practice: {
+      prompt: 'Try Alt+Home (or ←) to go back, or Alt+End (or →) to continue',
+      done: 'Got it — you can move back and forth anytime.',
+    },
   },
   {
-    badge: '2',
+    id: 'frame-model',
     color: 'yellow',
-    title: 'Talk & Steer Live',
-    body: 'Press Enter to send a task and Shift+Enter for multi-line prompts. Send follow-ups while Philby is working, press Ctrl+O to inspect tool runs, or hit Esc anytime to stop and redirect.',
+    title: 'What a Frame Holds',
+    body: [
+      'A frame is an activity workspace, not a codebase. As you work, three kinds of knowledge compound inside it:',
+    ],
+    items: [
+      { key: 'Procedural', text: 'Makefile targets & scripts — deterministic tools that survive /new' },
+      { key: 'Declarative', text: '/wiki & SCOPE.md — lasting notes and shared context' },
+      { key: 'Historical', text: 'Conversation logs & /git commits — operator-approved baselines' },
+    ],
+    practice: {
+      prompt: 'Press Alt+End (or →) to continue',
+      done: 'Got it.',
+    },
   },
   {
-    badge: '3',
+    id: 'prompt-live',
+    color: 'red',
+    title: 'Talk & Inspect Live',
+    body: [
+      'Inside a frame prompt, send work in plain language and steer while Philby is running:',
+    ],
+    items: [
+      { key: 'Enter', text: 'Send prompt or run a /command' },
+      { key: 'Shift+Enter', text: 'Insert a newline (Ctrl+J also works)' },
+      { key: 'Ctrl+O', text: 'Toggle full tool calls and command output' },
+      { key: 'Esc', text: 'Stop the active run or close an open picker' },
+    ],
+    interactive: 'ctrl+o',
+    practice: {
+      prompt: 'Press Ctrl+O to toggle the sample tool output below',
+      done: 'Got it — press Alt+End (or →) to continue',
+    },
+  },
+  {
+    id: 'panes',
     color: 'blue',
-    title: 'Move Across Windows',
-    body: 'Hop between your frame and panes with Ctrl+Home / Ctrl+End (⌘⌥← / ⌘⌥→ in Kitty) or click tabs in the bottom bar. Launch /git, /wiki, /listen, or open a shell with Ctrl+B Ctrl+T.',
+    title: 'Panes Alongside Your Frame',
+    body: [
+      'Slash commands open panes next to your frame in the bottom bar without replacing your conversation:',
+    ],
+    items: [
+      { key: '/wiki', text: 'Browse & edit the frame’s GraphWiki' },
+      { key: '/git', text: 'Inspect diffs & commit baselines in Lazygit' },
+      { key: '/listen', text: 'Transcribe speech into the frame' },
+      { key: '/keys', text: 'Open this interactive guide' },
+      { key: 'Ctrl+B |', text: 'Open a plain shell in the current path (- or Ctrl+T too)' },
+    ],
+    practice: {
+      prompt: 'Press Alt+End (or →) to continue',
+      done: 'Got it.',
+    },
   },
   {
-    badge: '4',
+    id: 'lifecycle',
     color: 'green',
-    title: 'Compound Capabilities',
-    body: 'When work repeats or hits a missing tool, ask Philby to add a Makefile target (procedural), publish lasting notes to /wiki (declarative), and review & commit diffs in /git (historical).',
-  },
-  {
-    badge: '5',
-    color: 'yellow',
-    title: 'Reset Context, Keep Progress',
-    body: 'Run /new for a clean session or /model to switch language models mid-project. Close a frame with /close and reopen it later right where you left off.',
+    title: 'Lifecycle & Safe Closing',
+    body: [
+      'Frames outlive individual conversations. Reset context or switch models without losing your workspace:',
+    ],
+    items: [
+      { key: '/new', text: 'Start a fresh session (keeps files, Makefile & /wiki)' },
+      { key: '/model', text: 'Switch the frame’s language model mid-project' },
+      { key: '/stop', text: 'Abort the current model run' },
+      { key: '/close', text: 'Close this frame (reopen later from +) · /quit closes all' },
+      { key: 'Ctrl+C', text: 'Confirm before closing a frame or managed pane' },
+      { key: 'Ctrl+Del', text: 'Close immediately (/listen still confirms first)' },
+    ],
+    practice: {
+      prompt: 'Press q or Esc to return to your frame (Alt+Home to review)',
+      done: 'Done.',
+    },
   },
 ];
 
@@ -125,56 +147,26 @@ function makePaint(mode) {
     ink: text => paint(text, { fg: PALETTE.ink }),
     boldInk: text => paint(text, { fg: PALETTE.ink, bold: true }),
     muted: text => paint(text, { fg: PALETTE.muted }),
-    accent: (color, text, bold = false) => paint(text, { fg: PALETTE[color], bold }),
-    keycap: (text, color) => paint(` ${text} `, { fg: color ? PALETTE[color] : PALETTE.ink, bg: PALETTE.pillBg, bold: true }),
+    accent: (name, text, bold = false) => paint(text, { fg: PALETTE[name], bold }),
+    pill: (text, color = 'ink') => paint(` ${text} `, { fg: PALETTE[color], bg: PALETTE.pillBg, bold: true }),
     badge: (text, color) => paint(` ${text} `, { fg: PALETTE.darkFg, bg: PALETTE[color], bold: true }),
-    tab: (text, active, color) => active
-      ? paint(` ${text} `, { fg: PALETTE.darkFg, bg: PALETTE[color], bold: true })
-      : paint(` ${text} `, { fg: PALETTE.muted, bg: PALETTE.pillBg }),
     stripeRule: width => {
-      const unit = Math.max(1, Math.min(3, Math.floor(width / 6)));
-      const stripe = ['red', 'yellow', 'green', 'blue']
-        .map(c => paint('━'.repeat(unit), { fg: PALETTE[c] }))
+      if (width <= 0) return '';
+      const seg = Math.max(1, Math.min(4, Math.floor(width / 12)));
+      const stripes = ['red', 'yellow', 'green', 'blue']
+        .map(c => paint('━'.repeat(seg), { fg: PALETTE[c] }))
         .join('');
-      const used = unit * 4;
-      const tail = width > used ? paint('─'.repeat(width - used), { fg: PALETTE.rule }) : '';
-      return truncateToWidth(stripe + tail, width, '');
+      const rest = Math.max(0, width - seg * 4);
+      return stripes + paint('─'.repeat(rest), { fg: PALETTE.rule });
     },
-    hairline: width => paint('─'.repeat(Math.max(1, width)), { fg: PALETTE.rule }),
   };
 }
 
-function renderKeyRows(section, colWidth, p) {
-  const lines = ['', `${p.accent(section.color, '●', true)} ${p.accent(section.color, section.title, true)}`];
-  const prepared = section.rows.map(row => {
-    const caps = row.keys.map(k => p.keycap(k, section.color === 'yellow' ? 'yellow' : undefined)).join(' ');
-    return { caps, capsWidth: visibleWidth(caps), text: row.text };
-  });
-  const keyCol = 24;
-  const sideBySide = colWidth >= keyCol + 18;
-  for (const row of prepared) {
-    if (!sideBySide || row.capsWidth >= colWidth - 8) {
-      lines.push(truncateToWidth(row.caps, colWidth));
-      for (const wrapped of wrapTextWithAnsi(p.muted(row.text), Math.max(1, colWidth - 2))) {
-        lines.push(`  ${wrapped}`);
-      }
-      continue;
-    }
-    const descWidth = Math.max(1, colWidth - keyCol);
-    const wrapped = wrapTextWithAnsi(p.ink(row.text), descWidth);
-    const gap = ' '.repeat(Math.max(2, keyCol - row.capsWidth));
-    lines.push(`${row.caps}${gap}${wrapped[0] ?? ''}`);
-    const indent = ' '.repeat(keyCol);
-    for (let i = 1; i < wrapped.length; i++) lines.push(`${indent}${wrapped[i]}`);
-  }
-  return lines;
-}
-
 function highlightInline(text, p) {
-  const tokens = /(\/[a-z]+|Ctrl\+[A-Za-z]+|Shift\+Enter|\bEnter\b|\bEsc\b|⌘⌥[←→]|SCOPE\.md|Makefile|(?<=\s)\+(?=[\s)]))/g;
+  const pattern = /(\/[a-z]+|Ctrl\+[A-Za-z0-9]+|Alt\+[A-Za-z0-9]+|Shift\+Enter|⌘⌥←|⌘⌥→|SCOPE\.md|Makefile|Esc|Enter|←|→)/g;
   let out = '';
   let last = 0;
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(pattern)) {
     const idx = match.index ?? 0;
     if (idx > last) out += p.ink(text.slice(last, idx));
     const tok = match[0];
@@ -186,29 +178,65 @@ function highlightInline(text, p) {
   return out;
 }
 
-function renderTutorial(colWidth, p) {
-  const lines = [''];
-  const intro = 'Philby organises work into durable frames — focused workspaces where conversations, tools, and knowledge compound over time.';
-  for (const line of wrapTextWithAnsi(p.muted(intro), colWidth)) lines.push(line);
-  for (const step of TUTORIAL_STEPS) {
-    lines.push('');
-    const badge = p.badge(step.badge, step.color);
-    const heading = `${badge}  ${p.accent(step.color, step.title, true)}`;
-    lines.push(truncateToWidth(heading, colWidth));
-    const indentWidth = colWidth >= 28 ? 5 : 2;
-    const indent = ' '.repeat(indentWidth);
-    const bodyWidth = Math.max(1, colWidth - indentWidth);
-    for (const wrapped of wrapTextWithAnsi(highlightInline(step.body, p), bodyWidth)) {
-      lines.push(`${indent}${wrapped}`);
+function renderItems(items, color, colWidth, p) {
+  const lines = [];
+  const keyCol = Math.min(18, Math.max(12, Math.floor(colWidth * 0.28)));
+  for (const item of items) {
+    const pill = p.pill(item.key, color);
+    const pillW = visibleWidth(pill);
+    if (colWidth < 46 || pillW + 2 > keyCol) {
+      lines.push(truncateToWidth(pill, colWidth));
+      for (const line of wrapTextWithAnsi(highlightInline(item.text, p), Math.max(1, colWidth - 2))) {
+        lines.push(`  ${line}`);
+      }
+      continue;
+    }
+    const gap = ' '.repeat(keyCol - pillW);
+    const descWidth = Math.max(1, colWidth - keyCol);
+    const wrapped = wrapTextWithAnsi(highlightInline(item.text, p), descWidth);
+    lines.push(`${pill}${gap}${wrapped[0] ?? ''}`);
+    for (let i = 1; i < wrapped.length; i += 1) {
+      lines.push(`${' '.repeat(keyCol)}${wrapped[i]}`);
     }
   }
-  lines.push('');
   return lines;
 }
 
-function renderKeys(colWidth, p) {
-  const lines = [];
-  for (const section of KEY_SECTIONS) lines.push(...renderKeyRows(section, colWidth, p));
+function renderStep(step, index, state, colWidth, p) {
+  const lines = [''];
+  const badge = p.badge(`${index + 1}/${STEPS.length}`, step.color);
+  lines.push(truncateToWidth(`${badge}  ${p.accent(step.color, step.title, true)}`, colWidth));
+
+  for (const para of step.body) {
+    lines.push('');
+    for (const line of wrapTextWithAnsi(highlightInline(para, p), colWidth)) {
+      lines.push(line);
+    }
+  }
+
+  if (step.items) {
+    lines.push('');
+    lines.push(...renderItems(step.items, step.color, colWidth, p));
+  }
+
+  if (step.interactive === 'ctrl+o') {
+    lines.push('');
+    const label = state.toolExpanded ? '▾ bash: make test (expanded)' : '▸ bash: make test (collapsed — press Ctrl+O)';
+    lines.push(truncateToWidth(p.accent('yellow', label, true), colWidth));
+    if (state.toolExpanded) {
+      for (const sample of ['  Ran 3 tests in 0.12s', '  OK']) {
+        lines.push(truncateToWidth(p.muted(sample), colWidth));
+      }
+    }
+  }
+
+  lines.push('');
+  const completed = state.completed.has(step.id);
+  const promptText = completed ? `✓ ${step.practice.done}` : `→ ${step.practice.prompt}`;
+  const promptColor = completed ? 'green' : step.color;
+  for (const line of wrapTextWithAnsi(p.accent(promptColor, promptText, true), colWidth)) {
+    lines.push(line);
+  }
   lines.push('');
   return lines;
 }
@@ -231,66 +259,43 @@ export function returnToOwningFrame() {
 export function createKeysApp(terminal, options = {}) {
   const mode = options.colorMode ?? getTerminalColorMode();
   const p = makePaint(mode);
-  let activeTab = options.initialTab === 'start' ? 'start' : 'keys';
-  let tabHit = { row: 0, keys: [0, 0], start: [0, 0] };
+  let stepIndex = Math.max(0, Math.min(STEPS.length - 1, options.initialStep ?? 0));
+  const state = {
+    completed: new Set(),
+    toolExpanded: false,
+  };
   let closed = false;
 
   const tui = new TuiAltScreen(terminal, false, undefined, { wheelScrollLines: 2 });
 
-  const setTab = next => {
-    if (activeTab === next) return;
-    activeTab = next;
+  const go = next => {
+    const clamped = Math.max(0, Math.min(STEPS.length - 1, next));
+    if (clamped === stepIndex) return false;
+    stepIndex = clamped;
     scrollView.scrollToStart();
     tui.requestRender();
+    return true;
   };
 
   const header = {
     invalidate() {},
-    handleMouse(event) {
-      if ((event.type !== 'press' && event.type !== 'click') || event.button !== 'left') return undefined;
-      if (event.y !== tabHit.row) return undefined;
-      if (event.x >= tabHit.keys[0] && event.x < tabHit.keys[1]) {
-        setTab('keys');
-        return { handled: true, render: true };
-      }
-      if (event.x >= tabHit.start[0] && event.x < tabHit.start[1]) {
-        setTab('start');
-        return { handled: true, render: true };
-      }
-      return undefined;
-    },
     render(width) {
-      const { pad, left, colWidth } = columnGeometry(width);
+      const { pad, colWidth } = columnGeometry(width);
       const dots = ['red', 'yellow', 'green', 'blue'].map(c => p.accent(c, '●', true)).join(' ');
       const brand = `${dots}  ${p.boldInk('PHILBY')}`;
-      const startLabel = colWidth >= 56 ? '2 · Getting Started' : '2 · Start';
-      const keysTab = p.tab('1 · Keys', activeTab === 'keys', 'red');
-      const startTab = p.tab(startLabel, activeTab === 'start', 'green');
-      const tabsPlainKeys = visibleWidth(keysTab);
-      const tabsPlainStart = visibleWidth(startTab);
-      const tabsJoined = `${keysTab} ${startTab}`;
-      const tabsWidth = tabsPlainKeys + 1 + tabsPlainStart;
-      const brandWidth = visibleWidth(brand);
+      const progress = STEPS.map((step, i) => {
+        if (i === stepIndex) return p.accent(step.color, '●', true);
+        if (state.completed.has(step.id)) return p.accent('green', '●');
+        return p.muted('○');
+      }).join(' ');
       const topSpacer = terminal.rows >= 18;
       const lines = topSpacer ? [''] : [];
-
-      if (brandWidth + 2 + tabsWidth <= colWidth) {
-        const middle = ' '.repeat(colWidth - brandWidth - tabsWidth);
-        const tabsStart = left + brandWidth + middle.length;
-        tabHit = {
-          row: topSpacer ? 1 : 0,
-          keys: [tabsStart, tabsStart + tabsPlainKeys],
-          start: [tabsStart + tabsPlainKeys + 1, tabsStart + tabsWidth],
-        };
-        lines.push(`${pad}${brand}${middle}${tabsJoined}`);
+      const brandW = visibleWidth(brand);
+      const progW = visibleWidth(progress);
+      if (brandW + 2 + progW <= colWidth) {
+        lines.push(`${pad}${brand}${' '.repeat(colWidth - brandW - progW)}${progress}`);
       } else {
-        tabHit = {
-          row: topSpacer ? 2 : 1,
-          keys: [left, left + tabsPlainKeys],
-          start: [left + tabsPlainKeys + 1, left + tabsWidth],
-        };
         lines.push(`${pad}${truncateToWidth(brand, colWidth)}`);
-        lines.push(`${pad}${truncateToWidth(tabsJoined, colWidth)}`);
       }
       lines.push(`${pad}${p.stripeRule(colWidth)}`);
       return lines;
@@ -301,7 +306,7 @@ export function createKeysApp(terminal, options = {}) {
     invalidate() {},
     render(width) {
       const { pad, colWidth } = columnGeometry(width);
-      const raw = activeTab === 'keys' ? renderKeys(colWidth, p) : renderTutorial(colWidth, p);
+      const raw = renderStep(STEPS[stepIndex], stepIndex, state, colWidth, p);
       return raw.map(line => (line ? `${pad}${line}` : ''));
     },
   };
@@ -318,15 +323,12 @@ export function createKeysApp(terminal, options = {}) {
     invalidate() {},
     render(width) {
       const { pad, colWidth } = columnGeometry(width);
-      const sep = p.muted('  ·  ');
       const hints = [
-        `${p.accent('yellow', 'Tab', true)}${p.muted(' / ')}${p.accent('yellow', '← →', true)} ${p.muted('view')}`,
-        `${p.accent('blue', '↑ ↓', true)}${p.muted(' / ')}${p.accent('blue', 'j k', true)} ${p.muted('scroll')}`,
-        `${p.accent('red', '1', true)} ${p.muted('keys')}  ${p.accent('green', '2', true)} ${p.muted('start')}`,
-        `${p.accent('red', 'q', true)}${p.muted(' / ')}${p.accent('red', 'Esc', true)} ${p.muted('close')}`,
-      ].join(sep);
+        `${p.accent('blue', 'Alt+Home / Alt+End', true)} ${p.muted('or')} ${p.accent('blue', '←/→', true)} ${p.muted('step')}`,
+        `${p.accent('red', 'q / Esc', true)} ${p.muted('close')}`,
+      ].join(p.muted('  ·  '));
       return [
-        `${pad}${p.hairline(colWidth)}`,
+        `${pad}${p.paint('─'.repeat(colWidth), { fg: PALETTE.rule })}`,
         `${pad}${truncateToWidth(hints, colWidth)}`,
       ];
     },
@@ -347,22 +349,26 @@ export function createKeysApp(terminal, options = {}) {
   };
 
   tui.addInputListener(data => {
-    if (tui.isOverlayFocused()) return undefined;
     if (isKeyRelease(data)) return { consume: true };
-    if (data === 'q' || data === 'Q' || matchesKey(data, 'escape') || matchesKey(data, 'ctrl+c') || matchesKey(data, 'ctrl+d')) {
+    if (matchesKey(data, 'q') || matchesKey(data, 'escape') || matchesKey(data, 'ctrl+c') || matchesKey(data, 'ctrl+d')) {
       close();
       return { consume: true };
     }
-    if (data === '1') {
-      setTab('keys');
+    const current = STEPS[stepIndex];
+    if (current.interactive === 'ctrl+o' && matchesKey(data, 'ctrl+o')) {
+      state.toolExpanded = !state.toolExpanded;
+      state.completed.add(current.id);
+      tui.requestRender();
       return { consume: true };
     }
-    if (data === '2') {
-      setTab('start');
+    if (matchesKey(data, 'alt+end') || matchesKey(data, 'right')) {
+      state.completed.add(current.id);
+      if (!go(stepIndex + 1)) tui.requestRender();
       return { consume: true };
     }
-    if (matchesKey(data, 'tab') || matchesKey(data, 'shift+tab') || matchesKey(data, 'left') || matchesKey(data, 'right') || data === 'h' || data === 'l') {
-      setTab(activeTab === 'keys' ? 'start' : 'keys');
+    if (matchesKey(data, 'alt+home') || matchesKey(data, 'left')) {
+      if (current.id === 'back-and-forth') state.completed.add(current.id);
+      if (!go(stepIndex - 1)) tui.requestRender();
       return { consume: true };
     }
     if (matchesKey(data, 'down') || data === 'j') {
@@ -373,16 +379,12 @@ export function createKeysApp(terminal, options = {}) {
       tui.scrollBy(-1);
       return { consume: true };
     }
-    if (data === ' ') {
-      tui.scrollBy(Math.max(1, scrollView.viewportHeight - 4));
+    if (matchesKey(data, 'pagedown') || data === ' ') {
+      tui.scrollBy(Math.max(1, scrollView.viewportHeight - 2));
       return { consume: true };
     }
-    if (matchesKey(data, 'home') || data === 'g') {
-      tui.scrollToTop();
-      return { consume: true };
-    }
-    if (matchesKey(data, 'end') || data === 'G') {
-      tui.scrollToBottom();
+    if (matchesKey(data, 'pageup')) {
+      tui.scrollBy(-Math.max(1, scrollView.viewportHeight - 2));
       return { consume: true };
     }
     return undefined;
@@ -391,7 +393,10 @@ export function createKeysApp(terminal, options = {}) {
   return {
     tui,
     scrollView,
-    get activeTab() { return activeTab; },
+    get stepIndex() { return stepIndex; },
+    get stepId() { return STEPS[stepIndex].id; },
+    get completed() { return state.completed; },
+    get toolExpanded() { return state.toolExpanded; },
     start() {
       tui.start();
       tui.renderNow();
@@ -407,6 +412,8 @@ async function main() {
   const terminal = new ProcessTerminal();
   await new Promise(resolve => {
     const app = createKeysApp(terminal, { onExit: resolve });
+    process.on('SIGTERM', () => app.close());
+    process.on('SIGHUP', () => app.close());
     app.start();
   });
   await terminal.drainInput(150, 20);
