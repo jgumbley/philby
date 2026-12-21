@@ -56,9 +56,10 @@ edit:
 	@"$(ROOT)/target/release/panes" edit
 
 .PHONY: subagent-start subagent-send subagent-stop
-export MODEL KEY ROLE OUTCOME VERIFY CRITERIA CRITERIA_FILE SCOPE
+export MODEL KEY ROLE OUTCOME VERIFY CRITERIA CRITERIA_FILE SCOPE THINKING
 subagent-start subagent-send subagent-stop: override PANE := $(value PANE)
 subagent-start: override MODEL := $(value MODEL)
+subagent-start: override THINKING := $(value THINKING)
 subagent-start: override ROLE := $(value ROLE)
 subagent-start: override OUTCOME := $(value OUTCOME)
 subagent-start: override VERIFY := $(value VERIFY)

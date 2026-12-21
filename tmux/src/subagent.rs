@@ -18,6 +18,7 @@ use crate::{
 const GUARD_PROMPT: &str = "You are an autonomous coding subagent in a Philby frame. Act directly without waiting for user confirmation; complete your task and report your result. Never use git or lg in any way (no git status, diff, add, commit, push, checkout, branch, worktree, or lg). Only the user uses git and commits.";
 const BLOCK_SCRIPT: &str = "#!/bin/sh\necho 'subagent: git and lg are disabled' >&2\nexit 126\n";
 const REVIEWER_TOOLS: &str = "read,grep,find,ls";
+const THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SubagentRole {
@@ -51,9 +52,21 @@ struct SubagentSpec {
     criteria: Option<String>,
     scope: Option<String>,
     model: Option<String>,
+    thinking: Option<String>,
     initial_prompt: Option<String>,
     session: PathBuf,
     report: PathBuf,
+}
+
+fn parse_thinking(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if THINKING_LEVELS.contains(&trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    Err(format!(
+        "Invalid THINKING={trimmed}; supply one of {}",
+        THINKING_LEVELS.join(", ")
+    ))
 }
 
 fn read_text_or_file(file_var: &str, text_var: &str) -> Result<Option<String>, String> {
@@ -127,6 +140,10 @@ fn write_subagent_config(dir: &Path, role: SubagentRole) -> Result<(), String> {
     if let Some(m) = &model {
         validate_model(&root_and_frames().0, m)?;
     }
+    let thinking = non_empty_env("THINKING")
+        .or_else(|| non_empty_env("SUBAGENT_THINKING"))
+        .map(|t| parse_thinking(&t))
+        .transpose()?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("role"), role.as_str()).map_err(|e| e.to_string())?;
     sync_optional(&dir.join("outcome"), outcome)?;
@@ -134,6 +151,7 @@ fn write_subagent_config(dir: &Path, role: SubagentRole) -> Result<(), String> {
     sync_optional(&dir.join("criteria"), criteria)?;
     sync_optional(&dir.join("scope"), non_empty_env("SCOPE"))?;
     sync_optional(&dir.join("model"), model)?;
+    sync_optional(&dir.join("thinking"), thinking)?;
     sync_optional(
         &dir.join("initial-prompt.txt"),
         read_text_or_file("PROMPT_FILE", "PROMPT")?,
@@ -298,6 +316,10 @@ fn build_pi_args(spec: &SubagentSpec, system_prompt: &str) -> Vec<String> {
         args.push("--model".into());
         args.push(model.clone());
     }
+    if let Some(thinking) = &spec.thinking {
+        args.push("--thinking".into());
+        args.push(thinking.clone());
+    }
     if spec.role == SubagentRole::Reviewer {
         args.push("--tools".into());
         args.push(REVIEWER_TOOLS.into());
@@ -351,6 +373,10 @@ pub fn run_subagent_exec(name: &str) -> Result<(), String> {
         fs::read_to_string(dir.join("outcome")).ok(),
         fs::read_to_string(dir.join("verify")).ok(),
     )?;
+    let thinking = read_trimmed(&dir.join("thinking"))
+        .or_else(|| non_empty_env("SUBAGENT_THINKING"))
+        .map(|t| parse_thinking(&t))
+        .transpose()?;
     let spec = SubagentSpec {
         role,
         outcome,
@@ -358,6 +384,7 @@ pub fn run_subagent_exec(name: &str) -> Result<(), String> {
         criteria: read_trimmed(&dir.join("criteria")),
         scope: read_trimmed(&dir.join("scope")),
         model: read_trimmed(&dir.join("model")).or_else(|| non_empty_env("SUBAGENT_MODEL")),
+        thinking,
         initial_prompt: take_initial_prompt(&dir),
         session: dir.join("session.jsonl"),
         report: dir.join("report.md"),
@@ -447,10 +474,30 @@ mod tests {
             criteria: None,
             scope: None,
             model: Some("gpt-6.3".into()),
+            thinking: None,
             initial_prompt: Some("review src/".into()),
             session: PathBuf::from("/tmp/session.jsonl"),
             report: PathBuf::from("/frame/panes/s1/report.md"),
         }
+    }
+
+    #[test]
+    fn parses_valid_thinking_levels_only() {
+        for level in THINKING_LEVELS {
+            assert_eq!(parse_thinking(&format!(" {level} ")).unwrap(), *level);
+        }
+        assert!(parse_thinking("ultra").is_err());
+        assert!(parse_thinking("").is_err());
+    }
+
+    #[test]
+    fn build_pi_args_passes_thinking_when_configured() {
+        let mut spec = test_spec(SubagentRole::Worker);
+        let args = build_pi_args(&spec, "sys");
+        assert!(!args.iter().any(|a| a == "--thinking"));
+        spec.thinking = Some("xhigh".into());
+        let args = build_pi_args(&spec, "sys");
+        assert!(args.windows(2).any(|w| w == ["--thinking", "xhigh"]));
     }
 
     #[test]
