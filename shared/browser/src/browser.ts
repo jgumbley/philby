@@ -2,7 +2,7 @@ import puppeteer, { DEBUG_PREFIXES, type Browser, type Page, type ConnectionTran
 import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,11 +66,15 @@ function lock(name: Name) {
 function firefoxTransport(url: string, disconnected: () => void): Promise<ConnectionTransport> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
+    let opened = false;
     const transport: ConnectionTransport = {
       send: message => socket.send(message),
       close: () => socket.close(),
     };
-    socket.addEventListener('open', () => resolve(transport));
+    socket.addEventListener('open', () => {
+      opened = true;
+      resolve(transport);
+    });
     socket.addEventListener('message', event => {
       if (typeof event.data !== 'string') { socket.close(); return; }
       transport.onmessage?.(event.data);
@@ -78,13 +82,41 @@ function firefoxTransport(url: string, disconnected: () => void): Promise<Connec
     socket.addEventListener('error', () => reject(Error('Firefox browser connection failed')));
     socket.addEventListener('close', () => {
       transport.onclose?.();
-      disconnected();
+      if (opened) disconnected();
       reject(Error('Firefox browser connection closed before opening'));
     });
   });
 }
 
-async function serve(runtime: Runtime, name: Name, path: string, selectedEndpoint: string) {
+async function respawnLinuxBrowser(name: Name) {
+  const processNames = name === 'firefox'
+    ? ['firefox', 'firefox-bin', 'firefox-esr']
+    : ['chrome', 'google-chrome', 'chromium', 'chromium-browser'];
+  const executables = name === 'firefox'
+    ? ['firefox', 'firefox-esr']
+    : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+  const running = () => processNames.some(proc => spawnSync('pgrep', ['-x', proc], {stdio: 'ignore'}).status === 0);
+  const signal = (sig: 'TERM' | 'KILL') => {
+    for (const proc of processNames) spawnSync('pkill', [`-${sig}`, '-x', proc], {stdio: 'ignore'});
+  };
+  if (running()) {
+    signal('TERM');
+    const termDeadline = Date.now() + 5000;
+    while (running() && Date.now() < termDeadline) await sleep(100);
+    if (running()) {
+      signal('KILL');
+      const killDeadline = Date.now() + 2000;
+      while (running() && Date.now() < killDeadline) await sleep(100);
+    }
+  }
+  const executable = executables.find(candidate => spawnSync('which', [candidate], {stdio: 'ignore'}).status === 0);
+  if (!executable) throw Error(`Could not find ${name} executable on PATH`);
+  const args = name === 'firefox' ? ['--remote-debugging-port', '9222'] : ['--remote-debugging-port=9222'];
+  const child = spawn(executable, args, {detached: true, stdio: 'ignore'});
+  child.unref();
+}
+
+async function serve(runtime: Runtime, name: Name, path: string, selectedEndpoint: string, shouldRespawn: boolean) {
   const database = lock(name);
   let browser: Browser | undefined;
   let version: string | undefined;
@@ -284,17 +316,33 @@ async function serve(runtime: Runtime, name: Name, path: string, selectedEndpoin
   process.once('unhandledRejection', error => { void shutdown(Error(errorText(error))); });
   publish();
   try {
+    if (shouldRespawn) await respawnLinuxBrowser(name);
     const lost = () => { if (!closing) void shutdown(Error('Browser connection lost; reconnect explicitly and inspect the page before retrying')); };
-    const transport = name === 'firefox' ? await firefoxTransport(selectedEndpoint, lost) : undefined;
-    const connected = await puppeteer.connect({
-      ...(transport ? {transport} : {browserWSEndpoint: selectedEndpoint}),
-      protocol: name === 'firefox' ? 'webDriverBiDi' : 'cdp',
-      ...(name === 'firefox' ? {capabilities: {alwaysMatch: {browserName: 'firefox'}}} : {}),
-      defaultViewport: null,
-      protocolTimeout: 30000,
-      wsOptions: {handshakeTimeout: 120000},
-      logger: prefix => prefix === DEBUG_PREFIXES.error ? (...errors) => { if (disconnecting) teardownErrors.push(...errors); } : undefined,
-    });
+    const connectOnce = async () => {
+      const transport = name === 'firefox' ? await firefoxTransport(selectedEndpoint, lost) : undefined;
+      return puppeteer.connect({
+        ...(transport ? {transport} : {browserWSEndpoint: selectedEndpoint}),
+        protocol: name === 'firefox' ? 'webDriverBiDi' : 'cdp',
+        ...(name === 'firefox' ? {capabilities: {alwaysMatch: {browserName: 'firefox'}}} : {}),
+        defaultViewport: null,
+        protocolTimeout: 30000,
+        wsOptions: {handshakeTimeout: 120000},
+        logger: prefix => prefix === DEBUG_PREFIXES.error ? (...errors) => { if (disconnecting) teardownErrors.push(...errors); } : undefined,
+      });
+    };
+    let connected: Browser;
+    if (shouldRespawn) {
+      const deadline = Date.now() + 30000;
+      for (;;) {
+        try { connected = await connectOnce(); break; }
+        catch (error) {
+          if (closing || Date.now() >= deadline) throw error;
+          await sleep(200);
+        }
+      }
+    } else {
+      connected = await connectOnce();
+    }
     browser = connected;
     if (closing) { await connected.disconnect(); return; }
     connected.once('disconnected', lost);
@@ -372,7 +420,7 @@ async function main() {
   if (name !== 'chrome' && name !== 'firefox') throw Error('Supply BROWSER=chrome or BROWSER=firefox');
   const selectedEndpoint = endpoint(name, override);
   const path = runtime.serviceSocket(name);
-  if (action === 'serve') { await serve(runtime, name, path, selectedEndpoint); return; }
+  if (action === 'serve') { await serve(runtime, name, path, selectedEndpoint, process.platform === 'linux' && !override); return; }
   const request: Request = {
     op: action, id: randomUUID(), source, tab, cwd: process.cwd(),
     caller: frame || 'shell', clientPid: process.pid, endpoint: override || undefined,
@@ -381,7 +429,7 @@ async function main() {
   if (action === 'connect') {
     const env = [
       `PHILBY_ROOT=${runtime.root}`, `PHILBY_FRAMES_DIR=${runtime.framesRoot}`, `TMPDIR=${tmpdir()}`,
-      `BROWSER=${name}`, `BROWSER_ENDPOINT=${selectedEndpoint}`,
+      `BROWSER=${name}`, `BROWSER_ENDPOINT=${override ? selectedEndpoint : ''}`,
       ...(process.env.PHILBY_TMUX_SOCKET ? [`PHILBY_TMUX_SOCKET=${process.env.PHILBY_TMUX_SOCKET}`] : []),
     ];
     const opened = runtime.openService(name, ['env', ...env, process.execPath, '--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), 'serve'], runtime.root);
