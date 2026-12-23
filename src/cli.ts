@@ -20,12 +20,10 @@ function saved() {
   return readdirSync(framesRoot).filter(id=>/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)
     && statSync(join(framesRoot,id),{throwIfNoEntry:false})?.isDirectory());
 }
-async function cleanup(current?:Frame) {
-  const others=()=>saved().filter(s=>s!==current?.id);
-  for(const s of others()) if(await running(s)) await request(s,{op:'close'});
-  for(let i=0;i<300 && others().some(locked);i++) await sleep(100);
-  if(others().some(locked)) throw Error('Cleanup timed out waiting for graceful frame closure');
-  await current?.close();
+async function cleanup() {
+  for(const s of saved()) if(await running(s)) await request(s,{op:'close'});
+  for(let i=0;i<300 && saved().some(locked);i++) await sleep(100);
+  if(saved().some(locked)) throw Error('Cleanup timed out waiting for graceful frame closure');
   await closeServices();
   stopServer();
 }
@@ -78,7 +76,7 @@ async function main() {
   for(const signal of ['SIGTERM','SIGINT','SIGHUP'] as const) process.on(signal,close);
   if(!process.stdin.isTTY) return;
   const target=process.env.FRAME_TUI;
-  if(!target) return startTui(frame,()=>cleanup(frame));
+  if(!target) return startTui(frame);
   try {
     if(!/^[a-z][a-z0-9-]*$/.test(target)) throw Error('Invalid FRAME_TUI target');
     const tui=spawn('make',['--no-print-directory',target],{cwd:paths(id).tools,stdio:'inherit'});

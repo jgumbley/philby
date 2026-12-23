@@ -189,16 +189,20 @@ test('bare Make starts one selector without creating a frame and creates the fir
     await until(async()=> (await tmux('list-windows','-t','philby','-F','#{window_name}')).trim()==='alpha');
   } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
 });
-test('the selector reopens the saved frame and quit closes both frames after confirmation',async()=>{
+test('the selector reopens the saved frame and /stop runs make stop only after confirmation',async()=>{
   let terminal:ReturnType<typeof spawn>|undefined;
+  const marker=join(directory,'stop-ran');
+  const makefile=join(directory,'record-stop.mk');
   try {
-    await make('id=alpha');
+    mkdirSync(directory,{recursive:true});
+    writeFileSync(makefile,`stop: record-stop\nrecord-stop:\n\t@echo "$(CURDIR)" >> '${marker}'\n`);
+    await run('make',['id=alpha'],undefined,{...env,MAKEFILES:makefile});
     await tmux('send-keys','-t','philby:alpha','hello terminal','Enter');
     await until(async()=> (await screenOf('philby:alpha')).includes('Received: hello terminal'));
     await make('id=worker');
     await request('alpha',{op:'close'});
     await until(async()=> (await tmux('list-windows','-F','#{window_name}')).trim()==='worker');
-    terminal=spawn(...terminalCommand(['make','--no-print-directory','id=worker']),{env:{...env,PHILBY_DETACHED:'',TMUX:'',KITTY_WINDOW_ID:undefined,TERM:'xterm-256color'},stdio:['pipe','pipe','pipe']});
+    terminal=spawn(...terminalCommand(['make','--no-print-directory','id=worker']),{env:{...env,MAKEFILES:makefile,PHILBY_DETACHED:'',TMUX:'',KITTY_WINDOW_ID:undefined,TERM:'xterm-256color'},stdio:['pipe','pipe','pipe']});
     let output='';
     terminal.stdout!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
     terminal.stderr!.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
@@ -211,7 +215,7 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await until(async()=> (await screenOf('philby:')).includes('Received: hello terminal'));
     assert.equal((await tmux('display-message','-p','#{window_name}')).trim(),'alpha');
     const quit=async()=>{
-      await tmux('send-keys','-t','philby:alpha','/quit','Enter');
+      await tmux('send-keys','-t','philby:alpha','/stop','Enter');
       await until(async()=>{
         const text=await screenOf('philby:alpha');
         return text.includes('Quit all Philby frames?') && text.includes('[No]') && text.includes('[Yes]');
@@ -225,8 +229,10 @@ test('the selector reopens the saved frame and quit closes both frames after con
     await until(async()=> (await screenOf('philby:alpha')).includes('Quit cancelled.'));
     assert.deepEqual((await tmux('list-windows','-F','#{window_name}')).trim().split('\n').sort(),['alpha','worker']);
     await quit();
+    assert.equal(existsSync(marker),false);
     await tmux('send-keys','-t','philby:alpha','Right','Enter');
     await until(async()=>spawnSync('tmux',['-L',socket,'has-session','-t','philby']).status===1);
+    assert.equal(readFileSync(marker,'utf8'),root+'\n');
     terminal.stdin!.end();
     assert.equal(await exited,0,output);
     assert.match(stripVTControlCharacters(output),/start accomplished/);
@@ -322,7 +328,65 @@ test('shared edit opens each document once per frame and preserves unsaved Neovi
     rmSync(directory,{recursive:true,force:true});
   }
 });
-test('pane logging at spawn controls the tmux pipe and the log file',async()=>{
+const windowNames=async()=>(await tmux('list-windows','-t','philby','-F','#{window_name}')).trim().split('\n');
+const waitOrder=(...names:string[])=>until(async()=>(await windowNames()).join(',')===names.join(','));
+
+test('pane output and completed replies promote whole groups before the selector without promoting focus or typing',async()=>{
+  const folder=join(env.PHILBY_FRAMES_DIR,'alpha');
+  const filters=join(folder,'scripts','pane-activity');
+  const seen=join(folder,'filtered-input');
+  const start=async(name:string,logging:number)=>JSON.parse(await make('-C','shared','pane-start','id=alpha',`PANE=${name}`,'TARGET=probe',`PANE_LOG=${logging}`));
+  try {
+    await make('id=alpha');
+    mkdirSync(filters,{recursive:true});
+    writeFileSync(join(filters,'filtered'),`#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\\n' "$line" >> '${seen}'
+  case "$line" in *important*) echo promote;; esac
+done
+`,{mode:0o700});
+    writeFileSync(join(folder,'Makefile'),`probe:
+\t@stty -echo; echo ready; while read -r word; do printf '\\033[32m%s\\033[0m\\n' "$$word"; done
+`);
+    const filtered=await start('filtered',1);
+    await until(async()=>existsSync(seen) && readFileSync(seen,'utf8').includes('ready'));
+    const live=await start('live',0);
+    await until(async()=>(await screenOf(live.pane)).includes('ready'));
+    await waitOrder('alpha','live','filtered');
+    await make('id=beta');
+    writeFileSync(join(env.PHILBY_FRAMES_DIR,'beta','Makefile'),'probe:\n\t@echo ready; read -r word\n');
+    await make('-C','shared','pane-start','id=beta','PANE=watch','TARGET=probe');
+    await waitOrder('beta','watch','alpha','live','filtered');
+    await tmux('send-keys','-t',live.pane,'first','Enter');
+    await waitOrder('alpha','live','filtered','beta','watch');
+    await make();
+    await selector();
+    await make('id=gamma');
+    assert.deepEqual(await windowNames(),['alpha','live','filtered','beta','watch','gamma','+']);
+    await tmux('select-window','-t','philby:alpha',';','select-window','-t','philby:beta');
+    await tmux('send-keys','-t','philby:beta','draft message');
+    await until(async()=>(await screenOf('philby:beta')).includes('draft message'));
+    assert.deepEqual(await windowNames(),['alpha','live','filtered','beta','watch','gamma','+']);
+    await tmux('send-keys','-t','philby:beta','Enter');
+    await until(async()=>(await screenOf('philby:beta')).includes('Received: draft message'));
+    await waitOrder('beta','watch','alpha','live','filtered','gamma','+');
+    await tmux('send-keys','-t',filtered.pane,'noise','Enter');
+    const noise='\x1b[32mnoise\x1b[0m\r\n';
+    await until(async()=>readFileSync(seen,'utf8').includes(noise) && readFileSync(filtered.log,'utf8').includes(noise));
+    assert.deepEqual(await windowNames(),['beta','watch','alpha','live','filtered','gamma','+']);
+    await tmux('send-keys','-t',filtered.pane,'important','Enter');
+    await waitOrder('alpha','filtered','live','beta','watch','gamma','+');
+    const raw=readFileSync(filtered.log,'utf8');
+    assert.ok(raw.includes('\x1b[32mimportant\x1b[0m\r\n'));
+    assert.doesNotMatch(raw,/promote/);
+    await tmux('send-keys','-t',live.pane,'update','Enter');
+    await waitOrder('alpha','live','filtered','beta','watch','gamma','+');
+    assert.equal(existsSync(join(folder,'panes','live','out.log')),false);
+    assert.equal((await tmux('display-message','-p','-t','philby:','#{window_name}')).trim(),'beta');
+  } finally {await make('stop').catch(()=>{});spawnSync('tmux',['-L',socket,'kill-server']);rmSync(directory,{recursive:true,force:true});}
+});
+
+test('managed panes keep their activity pipe with or without a log file',async()=>{
   const name='logging';
   const command=(op:string,...args:string[])=>make('-C','shared',`pane-${op}`,`id=${name}`,...args);
   const start=(setting:string)=>command('start','PANE=wiki','TARGET=probe',`PANE_LOG=${setting}`);
@@ -335,7 +399,7 @@ test('pane logging at spawn controls the tmux pipe and the log file',async()=>{
     await until(async()=> (await screenOf(quiet.pane)).includes('probe-output'));
     assert.equal(quiet.log,null);
     assert.equal((await request(name,{op:'pane-list'}))[0].log,null);
-    assert.equal((await tmux('display-message','-p','-t',quiet.pane,'#{pane_pipe}')).trim(),'0');
+    assert.equal((await tmux('display-message','-p','-t',quiet.pane,'#{pane_pipe}')).trim(),'1');
     assert.equal(existsSync(join(folder,'panes','wiki','out.log')),false);
     await assert.rejects(start('1'),/different logging setting/);
     await command('stop','PANE=wiki');
@@ -346,7 +410,6 @@ test('pane logging at spawn controls the tmux pipe and the log file',async()=>{
 });
 test('frame panes keep operator focus, isolate duplicate names, and retain terminal output across reruns and close',async()=>{
   const activePane=async()=>(await tmux('display-message','-p','-t','philby:','#{pane_id}')).trim();
-  const windowNames=async()=>(await tmux('list-windows','-t','philby','-F','#{window_name}')).trim().split('\n');
   const paneCommand=(op:string,owner:string,...args:string[])=>make('-C','shared',`pane-${op}`,`id=${owner}`,...args);
   const start=async(owner:string,name:string,target='interact')=>JSON.parse(await paneCommand('start',owner,`PANE=${name}`,`TARGET=${target}`)) as {pane:string;name:string;log:string;started:boolean};
   const log=(path:string)=>existsSync(path)?readFileSync(path,'utf8'):'';
@@ -383,7 +446,7 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     const other=await start('review','monitor');
     assert.notEqual(monitor.pane,other.pane);
     assert.equal(await activePane(),review);
-    assert.deepEqual(await windowNames(),['research','monitor','details','review','monitor']);
+    await waitOrder('review','monitor','research','details','monitor');
     assert.equal((await tmux('display-message','-p','-t',review,'#{@philby_frame} #{@philby_agent}')).trim(),`review ${review}`);
     assert.equal((await tmux('display-message','-p','-t',monitor.pane,'#{@philby_frame} #{@philby_pane}')).trim(),'research monitor');
     for(const format of ['window-status-format','window-status-current-format']) {
@@ -409,14 +472,16 @@ test('frame panes keep operator focus, isolate duplicate names, and retain termi
     terminal=spawn(...terminalCommand(['tmux','-L',socket,'attach-session','-t','philby']),{env:{...env,TMUX:'',TERM:'xterm-256color'},stdio:['pipe','ignore','inherit']});
     await until(async()=> (await tmux('list-clients','-F','#{client_name}')).trim()!=='');
     const research=await activePane();
+    assert.deepEqual(await windowNames(),['review','monitor','research','details','monitor']);
     terminal.stdin!.write('\x1b[1;5F');
-    await until(async()=>await activePane()===monitor.pane);
+    await until(async()=>await activePane()===quick.pane);
     terminal.stdin!.write('\x1b[1;5H');
     await until(async()=>await activePane()===research);
-    terminal.stdin!.write('\x1b[1;5F');
+    terminal.stdin!.write('\x1b[1;5F\x1b[1;5F');
     await until(async()=>await activePane()===monitor.pane);
     await tmux('send-keys','-t',monitor.pane,'first-run','Enter');
     await until(async()=>log(monitor.log).includes('ANSWER-first-run'));
+    await waitOrder('research','monitor','details','review','monitor');
     await until(async()=>/enter.*(?:restart|rerun|run again)/i.test(await tmux('capture-pane','-p','-t',monitor.pane)));
     await tmux('send-keys','-t',monitor.pane,'Enter');
     await until(async()=>log(monitor.log).split('FIRST-research').length===3);
@@ -621,7 +686,7 @@ test('removed commands are absent and rejected while ordinary input remains avai
     await make('id=quiet');
     await until(async()=> /^quiet\s+test\s+ready/m.test(await screen()));
     assert.doesNotMatch(await screen(),/\/help|\/save|\/memory|\/plan|\/tools|\/steer|\/updates/);
-    for(const text of ['/help','/save notes blocked','/memory','/plan on','/tools','/steer blocked steer','/updates','/send quiet blocked input','/report quiet blocked report']) {
+    for(const text of ['/quit','/help','/save notes blocked','/memory','/plan on','/tools','/steer blocked steer','/updates','/send quiet blocked input','/report quiet blocked report']) {
       await command(text);
       await until(async()=> (await screen()).includes(`Unknown command: ${text.split(' ')[0]}`));
     }
@@ -994,11 +1059,11 @@ test('/keys opens the shared keys and tutorial TUI, switches views, and closes c
     await until(async()=>await activePane()===keysPane.pane);
     await until(async()=>{
       const text=await screenOf(keysPane.pane);
-      return text.includes('PHILBY') && text.includes('WORKSPACE') && text.includes('1 · Keys');
+      return text.includes('PHILBY') && text.includes('Move Across Frames & Panes');
     });
 
-    await tmux('send-keys','-t',keysPane.pane,'Tab');
-    await until(async()=>(await screenOf(keysPane.pane)).includes('Frame Your Focus'));
+    await tmux('send-keys','-t',keysPane.pane,'Right');
+    await until(async()=>(await screenOf(keysPane.pane)).includes('Step Back & Forth'));
 
     await tmux('send-keys','-t',keysPane.pane,'q');
     await until(async()=>(await paneList()).length===0);

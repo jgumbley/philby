@@ -259,6 +259,35 @@ fn pane_option_args<'a>(
     ]
 }
 
+fn output_pipe(req: &StartPaneRequest, logging: bool) -> Result<String, String> {
+    let mut pipe = String::new();
+    if logging {
+        pipe.push_str(&format!(
+            "tee -a #{{q:pane_start_path}}/panes/{}/out.log | ",
+            req.name
+        ));
+    }
+    let filter = Path::new(&req.frames_root)
+        .join(&req.id)
+        .join("scripts/pane-activity")
+        .join(&req.name);
+    if req.source == "frame" && filter.try_exists().map_err(|e| e.to_string())? {
+        let meta = fs::metadata(&filter).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.mode() & 0o111 == 0 {
+            return Err(format!("Expected executable filter: {}", filter.display()));
+        }
+        pipe.push_str(&format!(
+            "env -i PATH=\"$PATH\" #{{q:pane_start_path}}/scripts/pane-activity/{} | ",
+            req.name
+        ));
+    }
+    let bin = shell_quote(&req.root).replace('#', "##");
+    let server = shell_quote(&req.server).replace('#', "##");
+    Ok(format!(
+        "{pipe}{bin}/target/release/panes watch-output {server} #{{pane_id}}"
+    ))
+}
+
 fn configure_and_wait_pane(
     req: &StartPaneRequest,
     pane: &str,
@@ -267,14 +296,9 @@ fn configure_and_wait_pane(
 ) -> Result<(), String> {
     let root = Path::new(&req.root);
     let ready = format!("{channel}-ready");
-    let pipe_cmd = format!(
-        "exec cat >> #{{q:pane_start_path}}/panes/{}/out.log",
-        req.name
-    );
+    let pipe_cmd = output_pipe(req, log.is_some())?;
     let mut args = pane_option_args(req, pane, log.unwrap_or(""));
-    if log.is_some() {
-        args.extend(["pipe-pane", "-O", "-t", pane, &pipe_cmd, ";"]);
-    }
+    args.extend(["pipe-pane", "-O", "-t", pane, &pipe_cmd, ";"]);
     args.extend(["wait-for", "-S", channel, ";", "wait-for", &ready]);
     tmux_with_timeout(&req.server, root, &args, Duration::from_secs(3))?;
     let err_out = tmux(

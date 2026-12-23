@@ -122,8 +122,8 @@ export const STEPS = [
     items: [
       { key: '/new', text: 'Start a fresh session (keeps files, Makefile & /wiki)' },
       { key: '/model', text: 'Switch the frame’s language model mid-project' },
-      { key: '/stop', text: 'Abort the current model run' },
-      { key: '/close', text: 'Close this frame (reopen later from +) · /quit closes all' },
+      { key: '/close', text: 'Close this frame (reopen later from +)' },
+      { key: '/stop', text: 'Confirm before closing all Philby frames' },
       { key: 'Ctrl+C', text: 'Confirm before closing a frame or managed pane' },
       { key: 'Ctrl+Del', text: 'Close immediately (/listen still confirms first)' },
     ],

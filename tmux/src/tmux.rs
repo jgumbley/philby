@@ -173,7 +173,7 @@ pub fn open_shell(server: &str, root: &Path) -> Result<(), String> {
         &["new-window", "-t", "philby:", "-c", &cwd],
         false,
     )?;
-    Ok(())
+    crate::activity::arrange(server, "")
 }
 
 pub fn focus_pane(server: &str, root: &Path, pane: &str) -> Result<(), String> {
@@ -347,6 +347,9 @@ pub fn create_window(server: &str, root: &Path, spec: &WindowSpec<'_>) -> Result
     ]);
     args.extend(spec.command);
     let output = tmux(server, root, &args, false)?;
+    if has_session {
+        crate::activity::arrange(server, "")?;
+    }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 

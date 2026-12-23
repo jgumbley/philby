@@ -45,6 +45,44 @@ impl SubagentRole {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    Pi,
+    Antigravity,
+}
+
+impl Backend {
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None | Some("pi") => Ok(Self::Pi),
+            Some("antigravity") => Ok(Self::Antigravity),
+            Some(other) => Err(format!("Invalid BACKEND={other}; use pi or antigravity")),
+        }
+    }
+
+    fn read(dir: &Path) -> Result<Self, String> {
+        match fs::read_to_string(dir.join("backend")) {
+            Ok(value) => Self::parse(Some(value.trim())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::Pi),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn setting(self, value: Option<String>, key: &str) -> Option<String> {
+        value.or_else(|| match self {
+            Self::Pi => non_empty_env(key),
+            Self::Antigravity => None,
+        })
+    }
+
+    fn validate(self, role: SubagentRole, scoped: bool) -> Result<(), String> {
+        if self == Self::Antigravity && (role != SubagentRole::Worker || scoped) {
+            return Err("Antigravity requires ROLE=worker without SCOPE".into());
+        }
+        Ok(())
+    }
+}
+
 struct SubagentSpec {
     role: SubagentRole,
     outcome: Option<String>,
@@ -133,23 +171,32 @@ fn validate_model(root: &Path, model: &str) -> Result<(), String> {
     })
 }
 
-fn write_subagent_config(dir: &Path, role: SubagentRole) -> Result<(), String> {
+fn write_subagent_config(dir: &Path, role: SubagentRole, backend: Backend) -> Result<(), String> {
+    let scope = non_empty_env("SCOPE");
+    backend.validate(role, scope.is_some())?;
     let (outcome, verify) = worker_guards(role, non_empty_env("OUTCOME"), non_empty_env("VERIFY"))?;
     let criteria = read_text_or_file("CRITERIA_FILE", "CRITERIA")?;
-    let model = non_empty_env("MODEL").or_else(|| non_empty_env("SUBAGENT_MODEL"));
-    if let Some(m) = &model {
+    let model = backend.setting(non_empty_env("MODEL"), "SUBAGENT_MODEL");
+    if let (Backend::Pi, Some(m)) = (backend, &model) {
         validate_model(&root_and_frames().0, m)?;
     }
-    let thinking = non_empty_env("THINKING")
-        .or_else(|| non_empty_env("SUBAGENT_THINKING"))
+    let thinking = backend
+        .setting(non_empty_env("THINKING"), "SUBAGENT_THINKING")
         .map(|t| parse_thinking(&t))
         .transpose()?;
+    if backend == Backend::Antigravity && thinking.as_deref() == Some("minimal") {
+        return Err("Antigravity does not support THINKING=minimal".into());
+    }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("role"), role.as_str()).map_err(|e| e.to_string())?;
     sync_optional(&dir.join("outcome"), outcome)?;
     sync_optional(&dir.join("verify"), verify)?;
     sync_optional(&dir.join("criteria"), criteria)?;
-    sync_optional(&dir.join("scope"), non_empty_env("SCOPE"))?;
+    sync_optional(&dir.join("scope"), scope)?;
+    sync_optional(
+        &dir.join("backend"),
+        (backend == Backend::Antigravity).then(|| "antigravity".into()),
+    )?;
     sync_optional(&dir.join("model"), model)?;
     sync_optional(&dir.join("thinking"), thinking)?;
     sync_optional(
@@ -174,14 +221,18 @@ fn read_role(dir: &Path, name: &str) -> Result<SubagentRole, String> {
 fn prepare_config(
     dir: &Path,
     name: &str,
-    role: SubagentRole,
+    requested: (SubagentRole, Backend),
     panes: &[Value],
 ) -> Result<(), String> {
+    let (role, backend) = requested;
     let Some(pane) = panes.iter().find(|pane| pane["name"] == name) else {
-        return write_subagent_config(dir, role);
+        return write_subagent_config(dir, role, backend);
     };
     if !is_subagent(pane) {
         return Err(format!("Pane {name} is not a subagent"));
+    }
+    if Backend::read(dir)? != backend {
+        return Err(format!("Subagent {name} already uses a different backend"));
     }
     let existing = read_role(dir, name)?;
     if existing != role {
@@ -217,7 +268,8 @@ pub fn run_subagent_start(dest: Option<&str>) -> Result<(), String> {
     let dir = subagent_dir(&frames.join(&id), &name);
     let _lock = acquire_start_lock(&dir, &name)?;
     let socket = frame_socket(&frames, &id);
-    prepare_config(&dir, &name, role, &fetch_panes(&socket)?)?;
+    let backend = Backend::parse(non_empty_env("BACKEND").as_deref())?;
+    prepare_config(&dir, &name, (role, backend), &fetch_panes(&socket)?)?;
     let op = json!({
         "op": "pane-start",
         "name": name,
@@ -230,14 +282,16 @@ pub fn run_subagent_start(dest: Option<&str>) -> Result<(), String> {
         .get("started")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let session = dir.join("session.jsonl").to_string_lossy().into_owned();
     let mut receipt = json!({
         "name": name,
         "role": role.as_str(),
         "pane": pane_id,
         "started": started,
-        "session": session,
     });
+    match backend {
+        Backend::Pi => receipt["session"] = json!(dir.join("session.jsonl")),
+        Backend::Antigravity => receipt["backend"] = json!("antigravity"),
+    }
     if role == SubagentRole::Worker {
         receipt["report"] = Value::String(dir.join("report.md").to_string_lossy().into_owned());
     }
@@ -334,6 +388,24 @@ fn build_pi_args(spec: &SubagentSpec, system_prompt: &str) -> Vec<String> {
     args
 }
 
+fn antigravity_command(spec: &SubagentSpec, system_prompt: &str) -> Command {
+    let mut cmd = Command::new("agy");
+    cmd.arg("--dangerously-skip-permissions");
+    if let Some(model) = &spec.model {
+        cmd.args(["--model", model]);
+    }
+    if let Some(level) = spec.thinking.as_deref() {
+        cmd.args(["--effort", if level == "off" { "none" } else { level }]);
+    }
+    let prompt = spec
+        .initial_prompt
+        .as_deref()
+        .unwrap_or_else(|| default_initial_prompt(spec.role));
+    cmd.arg("--prompt-interactive")
+        .arg(format!("{system_prompt}\n\n{prompt}"));
+    cmd
+}
+
 fn configure_notify_env(
     cmd: &mut Command,
     name: &str,
@@ -373,8 +445,11 @@ pub fn run_subagent_exec(name: &str) -> Result<(), String> {
         fs::read_to_string(dir.join("outcome")).ok(),
         fs::read_to_string(dir.join("verify")).ok(),
     )?;
-    let thinking = read_trimmed(&dir.join("thinking"))
-        .or_else(|| non_empty_env("SUBAGENT_THINKING"))
+    let backend = Backend::read(&dir)?;
+    let scope = read_trimmed(&dir.join("scope"));
+    backend.validate(role, scope.is_some())?;
+    let thinking = backend
+        .setting(read_trimmed(&dir.join("thinking")), "SUBAGENT_THINKING")
         .map(|t| parse_thinking(&t))
         .transpose()?;
     let spec = SubagentSpec {
@@ -382,8 +457,8 @@ pub fn run_subagent_exec(name: &str) -> Result<(), String> {
         outcome,
         verify,
         criteria: read_trimmed(&dir.join("criteria")),
-        scope: read_trimmed(&dir.join("scope")),
-        model: read_trimmed(&dir.join("model")).or_else(|| non_empty_env("SUBAGENT_MODEL")),
+        scope,
+        model: backend.setting(read_trimmed(&dir.join("model")), "SUBAGENT_MODEL"),
         thinking,
         initial_prompt: take_initial_prompt(&dir),
         session: dir.join("session.jsonl"),
@@ -393,6 +468,12 @@ pub fn run_subagent_exec(name: &str) -> Result<(), String> {
     let existing_path = env::var("PATH").unwrap_or_default();
     let guarded_path = format!("{}:{existing_path}", bin_dir.display());
     let system_prompt = build_system_prompt(&spec);
+    if backend == Backend::Antigravity {
+        let err = antigravity_command(&spec, &system_prompt)
+            .env("PATH", guarded_path)
+            .exec();
+        return Err(format!("Failed to exec agy: {err}"));
+    }
     let mut args = build_pi_args(&spec, &system_prompt);
     let mut cmd = Command::new("pi");
     cmd.env("PATH", guarded_path);
@@ -511,6 +592,33 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_runs_interactive_workers_only() {
+        assert_eq!(Backend::parse(None).unwrap(), Backend::Pi);
+        assert!(Backend::parse(Some("unknown")).is_err());
+        let backend = Backend::parse(Some("antigravity")).unwrap();
+        assert!(backend.validate(SubagentRole::Reviewer, false).is_err());
+        assert!(backend.validate(SubagentRole::Worker, true).is_err());
+        backend.validate(SubagentRole::Worker, false).unwrap();
+        let mut spec = test_spec(SubagentRole::Worker);
+        spec.model = Some("Gemini Pro".into());
+        spec.thinking = Some("off".into());
+        let cmd = antigravity_command(&spec, "guard");
+        assert_eq!(cmd.get_program(), "agy");
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [
+                "--dangerously-skip-permissions",
+                "--model",
+                "Gemini Pro",
+                "--effort",
+                "none",
+                "--prompt-interactive",
+                "guard\n\nreview src/"
+            ]
+        );
+    }
+
+    #[test]
     fn worker_requires_outcome_or_verify() {
         let worker = SubagentRole::Worker;
         assert!(worker_guards(worker, None, None).is_err());
@@ -537,8 +645,10 @@ mod tests {
         fs::write(dir.join("role"), "worker").unwrap();
         fs::write(dir.join("outcome"), "original").unwrap();
         let panes = [subagent_pane()];
-        assert!(prepare_config(&dir, "demo", SubagentRole::Reviewer, &panes).is_err());
-        prepare_config(&dir, "demo", SubagentRole::Worker, &panes).unwrap();
+        let check = |role, backend| prepare_config(&dir, "demo", (role, backend), &panes);
+        assert!(check(SubagentRole::Reviewer, Backend::Pi).is_err());
+        assert!(check(SubagentRole::Worker, Backend::Antigravity).is_err());
+        check(SubagentRole::Worker, Backend::Pi).unwrap();
         assert_eq!(fs::read_to_string(dir.join("role")).unwrap(), "worker");
         assert_eq!(fs::read_to_string(dir.join("outcome")).unwrap(), "original");
         fs::remove_dir_all(dir).unwrap();

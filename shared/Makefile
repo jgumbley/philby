@@ -55,9 +55,14 @@ edit:
 	@unset FILE; $(MAKE) --no-print-directory -s -C "$(ROOT)" build
 	@"$(ROOT)/target/release/panes" edit
 
+.PHONY: antigravity-models
+antigravity-models:
+	@agy models
+
 .PHONY: subagent-start subagent-send subagent-stop
 export MODEL KEY ROLE OUTCOME VERIFY CRITERIA CRITERIA_FILE SCOPE THINKING
 subagent-start subagent-send subagent-stop: override PANE := $(value PANE)
+subagent-start: override export BACKEND := $(value BACKEND)
 subagent-start: override MODEL := $(value MODEL)
 subagent-start: override THINKING := $(value THINKING)
 subagent-start: override ROLE := $(value ROLE)
@@ -82,7 +87,13 @@ preview:
 preview-test:
 	@python3 -B "$(ROOT)/shared/test_preview.py"
 
-test: preview-test
+.PHONY: antigravity-models-test
+antigravity-models-test:
+	@agy() { [[ $$# == 1 && $$1 == models ]] && echo model-id; }; export -f agy; \
+	result=$$($(MAKE) --no-print-directory -s -f "$(ROOT)/shared/Makefile" antigravity-models); \
+	[[ $$result == model-id ]]
+
+test: preview-test antigravity-models-test
 
 .PHONY: git btop keys wiki-pane wiki-publish
 git btop keys:

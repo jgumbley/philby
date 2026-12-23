@@ -527,7 +527,7 @@ test('opening yields between images and a new image at the same path leaves earl
     writeFileSync(join(tools,path),pixel,'base64');
     writeFileSync(join(tools,'Makefile'),`preview:\n\t@printf replacement > ${path}\n`);
     await turn('display first');
-    await startTui(frame,async()=>{});
+    await startTui(frame);
     await until(()=>output.includes('first done'));
     assert.deepEqual(starts,[0,1]);
     assert.match(output,/original image/);

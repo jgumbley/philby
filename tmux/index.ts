@@ -63,6 +63,10 @@ export async function openSelector() {
 export function openShell() {
   panes(['open-shell',server(),root]);
 }
+export function markTurnResponse() {
+  const pane=process.env.TMUX_PANE;
+  if(process.stdin.isTTY && process.env.TMUX && pane) panes(['activity',server(),pane]);
+}
 export function focusPane(pane:string) {
   panes(['focus-pane',server(),root,pane]);
 }

@@ -1,3 +1,4 @@
+mod activity;
 mod close;
 mod confirm;
 mod git_picker;
@@ -104,6 +105,8 @@ fn run_terminal(refs: &[&str]) -> Result<bool, String> {
             },
             channel,
         ),
+        ["activity", socket, pane] => activity::arrange(socket, pane),
+        ["watch-output", socket, pane] => activity::watch(socket, pane),
         ["kitty-install"] => kitty::install(),
         ["kitty-install", depth] => depth
             .parse()

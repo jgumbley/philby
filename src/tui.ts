@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { paths } from './store.js';
+import { paths, root } from './store.js';
 import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai';
 import { TuiMainScreen, ProcessTerminal, Editor, Markdown, Text, Container, Loader, matchesKey, type Component, type MarkdownTheme } from '@earendil-works/pi-tui';
 import { AgentDoc, LiveDoc, type AgentState, type LiveState } from '@earendil-works/pi-durable';
@@ -87,7 +88,7 @@ export function assistantWarnings(message:Pick<AssistantMessage,'stopReason'|'co
   for(const part of message.content) if(part.type==='toolCall' && part.argumentsError) warnings.push(`${part.name} was not executed: invalid tool arguments. ${part.argumentsError.split('\n')[0]}`);
   return warnings;
 }
-export async function startTui(frame:Frame,quit:()=>Promise<void>) {
+export async function startTui(frame:Frame) {
   initTheme();
   const tui=new TuiMainScreen(new ProcessTerminal());
   const history=new Container();
@@ -165,7 +166,7 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     for(const tool of live?.tools || []) if(tool.status!=='done') history.addChild(new Text(dim(`${toolIcon(tool.name)} ${tool.status}${expanded && tool.output ? '\n'+tool.output : ''}`),0,0));
     const model=currentModel();
     status.setText(accent(frame.id)+dim(`  ${model?.modelId || ''}  ${working?'working':'ready'}`));
-    info.setText(panel || dim(`/keys · /listen · /git · /wiki · /model · /new · /stop · /close · /quit`));
+    info.setText(panel || dim(`/keys · /listen · /git · /wiki · /model · /new · /close · /stop`));
     tui.requestRender();
   };
   state.start(async call=>{
@@ -207,8 +208,8 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
     if(quitting || confirming) return;
     try {
       const [command,...parts]=input.split(' ');const rest=parts.join(' ');
-      if(command==='/quit') {
-        if(rest) throw Error(`/quit takes no arguments; got: ${rest}`);
+      if(command==='/stop') {
+        if(rest) throw Error(`/stop takes no arguments; got: ${rest}`);
         editor.setText('');
         confirming=true;
         tui.stop({preserveScreen:true});
@@ -217,13 +218,16 @@ export async function startTui(frame:Frame,quit:()=>Promise<void>) {
         finally {confirming=false;}
         if(frame.closing) return;
         tui.start();
-        if(confirmed) {quitting=true;panel='Closing all Philby frames…';render();tui.renderNow();await quit();return;}
+        if(confirmed) {
+          quitting=true;panel='Closing all Philby frames…';render();tui.renderNow();
+          await promisify(execFile)('make',['stop'],{cwd:root});
+          return;
+        }
         panel='Quit cancelled.';render();tui.renderNow();return;
       }
       if(command==='/close') {await frame.close();return;}
       if(command==='/model') {await chooseModel();return;}
-      if(command==='/stop') await frame.operation({op:'stop'});
-      else if(command==='/new') {
+      if(command==='/new') {
         if(rest) throw Error(`/new takes no arguments; got: ${rest}`);
         panel='Cancelling all work…';render();
         await frame.operation({op:'new'});
